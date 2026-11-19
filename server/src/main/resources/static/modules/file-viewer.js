@@ -11,6 +11,9 @@ export async function loadFile(path) {
   // Clear lint/problems on file switch
   clearProblems();
 
+  // Invalidate cached file structures (context-menu)
+  import('./context-menu.js').then(m => m.invalidateStructureCache());
+
   // Show loading state
   $viewer.innerHTML = '<div class="loading-state"><span class="loading-spinner"></span> Loading…</div>';
 
@@ -24,6 +27,7 @@ export async function loadFile(path) {
     } else {
       renderCode(data.content, data.language);
       hideMdToggle();
+      highlightFunctionSignatures(path);
     }
 
     renderBreadcrumb(path);
@@ -324,6 +328,46 @@ export function clearProblems() {
   if ($btn) $btn.classList.remove('active');
   if ($main) $main.classList.remove('lint-open');
   removeGutterDots();
+}
+
+/* ── Function Signature Highlighting ─────────────── */
+
+async function highlightFunctionSignatures(path) {
+  try {
+    const res = await fetch('/api/file/structure?path=' + encodeURIComponent(path));
+    if (!res.ok) return;
+    const outline = await res.json();
+
+    if (!outline || outline.length === 0) return;
+
+    // Collect all method lines with their FQNs
+    const fnLines = new Map(); // line → fqn
+    for (const cls of outline) {
+      if (!cls.members) continue;
+      for (const m of cls.members) {
+        if (m.kind === 'METHOD' && m.line && m.fqn) {
+          fnLines.set(m.line, m.fqn);
+        }
+      }
+    }
+
+    if (fnLines.size === 0) return;
+
+    // Mark signature lines and wire click handlers
+    for (const [line, fqn] of fnLines) {
+      const el = $viewer.querySelector('.code-line[data-line="' + line + '"]');
+      if (!el) continue;
+
+      el.classList.add('code-line-fn');
+      el.title = fqn + ' — click for call hierarchy';
+
+      el.addEventListener('click', (e) => {
+        // Only trigger on the line content area, not the line number
+        if (e.target.classList.contains('line-num')) return;
+        import('./inspector.js').then(m => m.showCallHierarchy(fqn, 1));
+      });
+    }
+  } catch (_) { /* non-critical */ }
 }
 
 /* ── Go to Line ──────────────────────────────────── */

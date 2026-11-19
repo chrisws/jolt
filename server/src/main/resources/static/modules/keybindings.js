@@ -165,7 +165,7 @@ export async function initKeybindings() {
   registerAction('go_to_definition', () => { getActiveSymbol().then(s => { if (s) import('./inspector.js').then(m => m.showDefinition(s)); }); });
   registerAction('find_references', () => { getActiveSymbol().then(s => { if (s) import('./inspector.js').then(m => m.showReferences(s)); }); });
   registerAction('show_hierarchy', () => { getActiveSymbol().then(s => { if (s) import('./inspector.js').then(m => m.showHierarchy(s)); }); });
-  registerAction('show_call_graph', () => { getActiveSymbol().then(s => { if (s) import('./inspector.js').then(m => m.showCallGraph(s, 3)); }); });
+  registerAction('show_call_graph', () => { getActiveSymbol().then(s => { if (s) import('./inspector.js').then(m => m.showCallHierarchy(s, 3)); }); });
   registerAction('who_calls_me', () => { getActiveSymbol().then(s => { if (s) import('./inspector.js').then(m => m.showCallers(s)); }); });
 
   // Parser panels — file-specific (use active tab path)

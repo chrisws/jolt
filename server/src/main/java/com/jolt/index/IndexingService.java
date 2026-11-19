@@ -18,6 +18,7 @@
 
 package com.jolt.index;
 
+import com.jolt.model.CallEdge;
 import com.jolt.model.ClassSymbol;
 import com.jolt.nav.CallGraph;
 import com.jolt.nav.SymbolTable;
@@ -51,7 +52,7 @@ public final class IndexingService {
 
     try {
       indexJava(homeDir, symbolTable, indexer, callGraph);
-      indexCpp(homeDir, symbolTable, indexer);
+      indexCpp(homeDir, symbolTable, indexer, callGraph);
       indexJs(homeDir, symbolTable, indexer);
 
       indexer.commit();
@@ -96,9 +97,14 @@ public final class IndexingService {
     table.addAll(allSymbols);
   }
 
-  private static void indexCpp(Path homeDir, SymbolTable table, LuceneIndexer indexer) throws Exception {
+  private static void indexCpp(Path homeDir, SymbolTable table, LuceneIndexer indexer, CallGraph callGraph) throws Exception {
     Path cmakeFile = homeDir.resolve("CMakeLists.txt");
     if (!Files.exists(cmakeFile)) return;
+
+    if (!CppParser.isClangAvailable()) {
+      log.info("clang not found on PATH — skipping C++ indexing");
+      return;
+    }
 
     CompileDb compileDb = CompileDb.loadFromProject(homeDir);
     if (compileDb.isEmpty()) {
@@ -112,6 +118,7 @@ public final class IndexingService {
     CppParser cppParser = new CppParser(compileDb);
     List<ClassSymbol> allSymbols = new ArrayList<>();
     int count = 0;
+    int edgeCount = 0;
 
     for (Path file : cppFiles) {
       List<ClassSymbol> symbols = cppParser.parse(file);
@@ -119,6 +126,13 @@ public final class IndexingService {
         allSymbols.add(cs);
         indexer.indexClass(cs);
         count++;
+      }
+
+      // Extract call edges for the call graph
+      List<CallEdge> edges = cppParser.extractCallEdges(file);
+      for (CallEdge edge : edges) {
+        callGraph.addEdge(edge);
+        edgeCount++;
       }
 
       String relPath = homeDir.relativize(file).toString();
@@ -130,7 +144,7 @@ public final class IndexingService {
     }
 
     table.addAll(allSymbols);
-    log.info("Indexed {} C/C++ symbols", count);
+    log.info("Indexed {} C/C++ symbols, {} call edges", count, edgeCount);
   }
 
   private static void indexJs(Path homeDir, SymbolTable table, LuceneIndexer indexer) throws Exception {

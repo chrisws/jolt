@@ -113,7 +113,7 @@ export async function showHierarchy(cls) {
   } catch (err) { $body.innerHTML = '<div class="empty-state"><span>' + esc(err.message) + '</span></div>'; }
 }
 
-/* ── Call Graph ───────────────────────────────── */
+/* ── Call Graph (flat table, legacy) ──────────── */
 
 export async function showCallGraph(method, depth) {
   openInspector('Call Graph: ' + method);
@@ -135,6 +135,185 @@ export async function showCallGraph(method, depth) {
 
     $body.innerHTML = html;
   } catch (err) { $body.innerHTML = '<div class="empty-state"><span>' + esc(err.message) + '</span></div>'; }
+}
+
+/* ── Call Hierarchy (tree view) ───────────────── */
+
+export async function showCallHierarchy(methodFqn, depth) {
+  openInspector('Call Hierarchy: ' + shortName(methodFqn));
+  $body.innerHTML = '<div class="loading">Loading…</div>';
+
+  try {
+    const qs = new URLSearchParams({ method: methodFqn });
+    if (depth) qs.set('depth', String(depth));
+
+    const res = await fetch('/api/call-hierarchy?' + qs.toString());
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const d = await res.json();
+
+    let html = '';
+
+    // ── Callers section ──
+    if (d.callers && d.callers.length > 0) {
+      html += '<div class="ch-section">';
+      html += '<div class="ch-section-header" data-toggle="callers">';
+      html += '<span class="ch-arrow">&#x25BC;</span>';
+      html += '<span class="ch-section-title">Callers (' + d.callers.length + ')</span>';
+      html += '</div>';
+      html += '<div class="ch-section-body" id="ch-callers">';
+      for (const c of d.callers) {
+        html += chNode(c, 'caller');
+      }
+      html += '</div></div>';
+    }
+
+    // ── Root node ──
+    html += '<div class="ch-root">';
+    html += '<span class="ch-root-icon">&#x25A0;</span>';
+    html += '<span class="ch-root-name">' + esc(shortName(d.method)) + '</span>';
+    if (d.root && d.root.signature) {
+      html += '<span class="ch-root-sig muted">' + esc(d.root.signature) + '</span>';
+    }
+    if (d.root && d.root.filePath) {
+      html += '<a class="ch-link" data-path="' + esc(d.root.filePath) + '" data-line="' + (d.root.line || 0) + '">' + esc(d.root.filePath.split('/').pop()) + ':' + (d.root.line || '?') + '</a>';
+    }
+    html += '</div>';
+
+    // ── Callees section ──
+    if (d.callees && d.callees.length > 0) {
+      html += '<div class="ch-section">';
+      html += '<div class="ch-section-header" data-toggle="callees">';
+      html += '<span class="ch-arrow">&#x25BC;</span>';
+      html += '<span class="ch-section-title">Callees (' + d.callees.length + ')</span>';
+      html += '</div>';
+      html += '<div class="ch-section-body" id="ch-callees">';
+      for (const c of d.callees) {
+        html += chNode(c, 'callee');
+      }
+      html += '</div></div>';
+    }
+
+    if (!d.callers?.length && !d.callees?.length) {
+      html = '<div class="empty-state"><span>No call edges found for this method</span></div>';
+    }
+
+    $body.innerHTML = html;
+
+    // Wire up section toggles
+    $body.querySelectorAll('.ch-section-header').forEach(h => {
+      h.addEventListener('click', () => {
+        const body = h.nextElementSibling;
+        const arrow = h.querySelector('.ch-arrow');
+        if (body.style.display === 'none') {
+          body.style.display = '';
+          arrow.textContent = '\u25BC';
+        } else {
+          body.style.display = 'none';
+          arrow.textContent = '\u25B6';
+        }
+      });
+    });
+
+    // Wire up clickable nodes (navigate to file:line)
+    wireInspectorLinks();
+
+    // Wire up expand buttons for lazy depth loading
+    wireChExpand();
+
+  } catch (err) {
+    $body.innerHTML = '<div class="empty-state"><span>' + esc(err.message) + '</span></div>';
+  }
+}
+
+function chNode(item, direction) {
+  const name = shortName(item.fqn || item.name || '?');
+  const fqn = item.fqn || '';
+  let html = '<div class="ch-node ch-node-' + direction + '" data-fqn="' + esc(fqn) + '" data-expanded="false">';
+  html += '<button class="ch-expand-btn" title="Expand">&#x25B6;</button>';
+  html += '<span class="ch-node-icon">' + (direction === 'caller' ? '\u2191' : '\u2193') + '</span>';
+  html += '<span class="ch-node-name">' + esc(name) + '</span>';
+
+  if (item.receiver) {
+    html += '<span class="ch-node-receiver muted">(' + esc(item.receiver) + ')</span>';
+  }
+
+  if (item.filePath) {
+    html += '<a class="ch-link" data-path="' + esc(item.filePath) + '" data-line="' + (item.line || item.callLine || 0) + '">' + esc(item.filePath.split('/').pop()) + ':' + (item.line || item.callLine || '?') + '</a>';
+  }
+
+  html += '<div class="ch-children"></div>';
+  html += '</div>';
+  return html;
+}
+
+async function expandChNode($node) {
+  const fqn = $node.dataset.fqn;
+  if (!fqn) return;
+
+  const $children = $node.querySelector(':scope > .ch-children');
+  const $btn = $node.querySelector(':scope > .ch-expand-btn');
+
+  // Toggle: if already expanded, collapse
+  if ($node.dataset.expanded === 'true') {
+    $node.dataset.expanded = 'false';
+    $children.innerHTML = '';
+    $btn.innerHTML = '\u25B6';
+    return;
+  }
+
+  // Show loading state
+  $btn.innerHTML = '<span class="loading-spinner"></span>';
+  $children.innerHTML = '<div class="ch-loading">Loading…</div>';
+
+  try {
+    const res = await fetch('/api/call-hierarchy?method=' + encodeURIComponent(fqn) + '&depth=1');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const d = await res.json();
+
+    let html = '';
+
+    if (d.callers && d.callers.length > 0) {
+      html += '<div class="ch-sub-label">Callers (' + d.callers.length + ')</div>';
+      for (const c of d.callers) { html += chNode(c, 'caller'); }
+    }
+
+    if (d.callees && d.callees.length > 0) {
+      html += '<div class="ch-sub-label">Callees (' + d.callees.length + ')</div>';
+      for (const c of d.callees) { html += chNode(c, 'callee'); }
+    }
+
+    if (!html) html = '<div class="ch-empty">No further calls</div>';
+
+    $children.innerHTML = html;
+    $node.dataset.expanded = 'true';
+    $btn.innerHTML = '\u25BC';
+
+    // Recursively wire expand buttons in newly added children
+    wireChExpand($children);
+  } catch (err) {
+    $children.innerHTML = '<div class="ch-empty">Failed: ' + esc(err.message) + '</div>';
+    $btn.innerHTML = '\u25B6';
+  }
+}
+
+function wireChExpand($scope) {
+  ($scope || $body).querySelectorAll('.ch-expand-btn').forEach(btn => {
+    if (btn._wired) return;
+    btn._wired = true;
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const $node = btn.closest('.ch-node');
+      if ($node) expandChNode($node);
+    });
+  });
+}
+
+function shortName(fqn) {
+  if (!fqn) return '?';
+  // "com.foo.Bar#doWork" → "Bar#doWork"
+  const parts = fqn.split('.');
+  const cls = parts.length > 1 ? parts[parts.length - 1] : fqn;
+  return cls;
 }
 
 /* ── Who Calls Me ─────────────────────────────── */

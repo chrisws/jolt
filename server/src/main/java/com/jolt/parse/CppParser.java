@@ -2,6 +2,7 @@ package com.jolt.parse;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jolt.model.CallEdge;
 import com.jolt.model.ClassSymbol;
 import com.jolt.model.FieldSymbol;
 import com.jolt.model.MethodSymbol;
@@ -42,6 +43,47 @@ public class CppParser {
     }
 
     return parseAst(astJson, filePath.toString());
+  }
+
+  /** Parse a C/C++ file and extract call edges from the AST. */
+  public List<CallEdge> extractCallEdges(Path filePath) {
+    List<String> flags = compileDb.getFlags(filePath.toString());
+
+    String astJson = runClang(filePath, flags);
+    if (astJson == null) {
+      return List.of();
+    }
+
+    return extractCallEdges(astJson, filePath.toString());
+  }
+
+  /** Extract call edges from a raw clang AST JSON string. Package-private for testing. */
+  List<CallEdge> extractCallEdges(String astJson, String filePath) {
+    try {
+      ObjectMapper mapper = new ObjectMapper();
+      JsonNode root = mapper.readTree(astJson);
+
+      List<CallEdge> edges = new ArrayList<>();
+      walkForCalls(root, "", edges);
+
+      log.debug("Extracted {} call edges from {}", edges.size(), filePath);
+      return edges;
+
+    } catch (IOException e) {
+      log.warn("Failed to extract call edges from {}: {}", filePath, e.getMessage());
+      return List.of();
+    }
+  }
+
+  /** Check if clang is available on the system PATH. */
+  public static boolean isClangAvailable() {
+    try {
+      Process p = new ProcessBuilder("clang", "--version").start();
+      p.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+      return p.exitValue() == 0;
+    } catch (Exception e) {
+      return false;
+    }
   }
 
   /** Parse a raw clang AST JSON string into symbols. Package-private for testing. */
@@ -197,6 +239,144 @@ public class CppParser {
         }
       }
     }
+  }
+
+  // ─── Call Edge Extraction ─────────────────────────────────────────────────────
+
+  /**
+   * Walk the AST tracking the enclosing function context. When a CallExpr or
+   * CXXMemberCallExpr is found, record a CallEdge.
+   */
+  private void walkForCalls(JsonNode node, String callerFqn, List<CallEdge> edges) {
+    if (node == null || !node.isObject()) return;
+
+    String kind = text(node, "kind");
+
+    switch (kind) {
+      case "FunctionDecl", "CXXMethodDecl" -> {
+        // Enter a function — compute its FQN for use as caller
+        String fnName = text(node, "name");
+        if (fnName == null || fnName.isEmpty()) return;
+
+        // Determine the container: if inside a class, use class FQN; else use namespace
+        String container = callerFqn.isEmpty() ? "" : callerFqn;
+        // If callerFqn already contains '#', we're inside a method — use the class part
+        if (container.contains("#")) {
+          container = container.substring(0, container.indexOf('#'));
+        }
+        String newCallerFqn = container.isEmpty() ? fnName : container + "#" + fnName;
+
+        // Recurse into the body with the new caller context
+        JsonNode inner = node.get("inner");
+        if (inner != null && inner.isArray()) {
+          for (JsonNode child : inner) {
+            walkForCalls(child, newCallerFqn, edges);
+          }
+        }
+      }
+
+      case "CallExpr", "CXXMemberCallExpr" -> {
+        if (callerFqn.isEmpty()) return; // call outside any function — skip
+
+        String calleeName = extractCalleeName(node);
+        if (calleeName == null || calleeName.isEmpty()) return;
+
+        String receiver = "";
+        if ("CXXMemberCallExpr".equals(kind)) {
+          receiver = extractMemberReceiver(node);
+        }
+
+        int line = node.path("loc").path("line").asInt(0);
+        edges.add(new CallEdge(callerFqn, calleeName, receiver, line));
+
+        // Also recurse into args in case of nested calls (lambdas, etc.)
+        JsonNode args = node.get("args");
+        if (args != null && args.isArray()) {
+          for (JsonNode arg : args) {
+            walkForCalls(arg, callerFqn, edges);
+          }
+        }
+      }
+
+      case "NamespaceDecl" -> {
+        // Recurse into namespace children without changing caller context
+        JsonNode inner = node.get("inner");
+        if (inner != null && inner.isArray()) {
+          for (JsonNode child : inner) {
+            walkForCalls(child, callerFqn, edges);
+          }
+        }
+      }
+
+      case "ClassDecl", "StructDecl", "CXXRecordDecl" -> {
+        // Enter a class — update the container prefix for methods inside
+        String clsName = text(node, "name");
+        String newContainer = callerFqn.isEmpty() ? clsName : callerFqn + "." + clsName;
+
+        JsonNode inner = node.get("inner");
+        if (inner != null && inner.isArray()) {
+          for (JsonNode child : inner) {
+            walkForCalls(child, newContainer, edges);
+          }
+        }
+      }
+
+      default -> {
+        // Recurse into any node that has children (compound statements, etc.)
+        JsonNode inner = node.get("inner");
+        if (inner != null && inner.isArray()) {
+          for (JsonNode child : inner) {
+            walkForCalls(child, callerFqn, edges);
+          }
+        } else {
+          // Some nodes store children in other fields
+          JsonNode body = node.get("body");
+          if (body != null && body.isObject()) {
+            walkForCalls(body, callerFqn, edges);
+          }
+        }
+      }
+    }
+  }
+
+  /** Extract the callee function name from a CallExpr node. */
+  private static String extractCalleeName(JsonNode callNode) {
+    JsonNode callee = callNode.get("callee");
+    if (callee == null) return null;
+
+    // Direct name (DeclRefExpr has "name")
+    String name = text(callee, "name");
+    if (name != null && !name.isEmpty()) return name;
+
+    // MemberExpr: name is the method name
+    // The callee for CXXMemberCallExpr is typically a MemberExpr with "name"
+    // Already handled above since we check "name" field
+
+    return null;
+  }
+
+  /** Try to extract the receiver type/name for a member call. */
+  private static String extractMemberReceiver(JsonNode callNode) {
+    JsonNode callee = callNode.get("callee");
+    if (callee == null) return "";
+
+    // For CXXMemberCallExpr, the base object is sometimes in a sibling field
+    // In clang JSON AST, the object being called on may be in "implicitObject" 
+    // or we can look at the first arg's type context
+    JsonNode obj = callee.get("object");
+    if (obj != null) {
+      String objName = text(obj, "name");
+      if (objName != null && !objName.isEmpty()) return objName;
+    }
+
+    // Fallback: try to get type from the callee's base type info
+    JsonNode baseType = callee.get("base");
+    if (baseType != null) {
+      String qt = qualType(baseType);
+      if (qt != null) return qt;
+    }
+
+    return "";
   }
 
   // ─── Symbol Extraction ───────────────────────────────────────────────────────

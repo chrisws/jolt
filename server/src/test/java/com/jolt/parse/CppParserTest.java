@@ -352,4 +352,90 @@ class CppParserTest {
     assertEquals("Gamma", symbols.get(2).name);
     assertEquals(SymbolKind.ENUM, symbols.get(2).kind);
   }
+
+  @Test
+  void extractCallEdges_freeFunctionCall() {
+    String json = """
+        {
+          "kind": "TranslationUnitDecl",
+          "inner": [
+            {
+              "kind": "FunctionDecl",
+              "name": "main",
+              "loc": {"line": 1},
+              "inner": [
+                { "kind": "CompoundStmt", "inner": [
+                  {
+                    "kind": "CallExpr",
+                    "loc": {"line": 3},
+                    "callee": { "kind": "DeclRefExpr", "name": "doWork" },
+                    "args": []
+                  }
+                ]}
+              ]
+            }
+          ]
+        }""";
+
+    var edges = parser.extractCallEdges(json, "/src/test.cpp");
+
+    assertEquals(1, edges.size());
+    assertEquals("main", edges.get(0).callerFqn());
+    assertEquals("doWork", edges.get(0).calleeName());
+    assertEquals("", edges.get(0).calleeReceiver());
+    assertEquals(3, edges.get(0).line());
+  }
+
+  @Test
+  void extractCallEdges_memberCall() {
+    String json = """
+        {
+          "kind": "TranslationUnitDecl",
+          "inner": [
+            {
+              "kind": "FunctionDecl",
+              "name": "run",
+              "loc": {"line": 1},
+              "inner": [
+                { "kind": "CompoundStmt", "inner": [
+                  {
+                    "kind": "CXXMemberCallExpr",
+                    "loc": {"line": 5},
+                    "callee": { "kind": "MemberExpr", "name": "process" },
+                    "args": []
+                  }
+                ]}
+              ]
+            }
+          ]
+        }""";
+
+    var edges = parser.extractCallEdges(json, "/src/test.cpp");
+
+    assertEquals(1, edges.size());
+    assertEquals("run", edges.get(0).callerFqn());
+    assertEquals("process", edges.get(0).calleeName());
+    assertEquals(5, edges.get(0).line());
+  }
+
+  @Test
+  void extractCallEdges_noCalls_returnsEmpty() {
+    String json = """
+        {
+          "kind": "TranslationUnitDecl",
+          "inner": [
+            { "kind": "FunctionDecl", "name": "empty", "loc": {"line": 1}, "inner": [] }
+          ]
+        }""";
+
+    var edges = parser.extractCallEdges(json, "/src/test.cpp");
+    assertTrue(edges.isEmpty());
+  }
+
+  @Test
+  void isClangAvailable_returnsBoolean() {
+    // Just verify it doesn't throw — result depends on environment
+    boolean available = CppParser.isClangAvailable();
+    assertNotNull(Boolean.valueOf(available));
+  }
 }

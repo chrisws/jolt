@@ -60,6 +60,7 @@ public class ApiRoutes {
   private final SettingsService settingsSvc;
   private final KeybindingsService keybindingsSvc;
   private final RecentFilesService recentSvc;
+  private final ToolDetector toolDetector = new ToolDetector();
   private DebugManager debugMgr; // nullable — set via setDebugManager()
   private com.jolt.lint.LintService lintSvc; // lazy-init
   private WsHub wsHub; // nullable — set via setWsHub()
@@ -102,6 +103,7 @@ public class ApiRoutes {
     registerBookmarkRoutes(app);
     registerFeedbackRoutes(app);
     registerSettingsRoutes(app);
+    registerToolRoutes(app);
     registerDebugRoutes(app);
     registerLintRoutes(app);
 
@@ -309,7 +311,13 @@ public class ApiRoutes {
             members.add(Map.of("name", fs.name(), "kind", "FIELD", "line", 0));
           }
           for (var ms : cs.methods.values()) {
-            members.add(Map.of("name", ms.name() + "()", "kind", "METHOD", "line", ms.lineStart()));
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("name", ms.name() + "()");
+            m.put("kind", "METHOD");
+            m.put("line", ms.lineStart());
+            m.put("lineEnd", ms.lineEnd());
+            m.put("fqn", ms.fqn());
+            members.add(m);
           }
           cls.put("members", members);
           outline.add(cls);
@@ -473,6 +481,114 @@ public class ApiRoutes {
           "callers", callers.stream().toList()
       ));
     });
+
+    routes.get("/api/call-hierarchy", ctx -> {
+      String method = ctx.queryParam("method");
+      if (method == null || method.isBlank()) { ctx.status(400).result("Missing 'method' parameter"); return; }
+
+      int depth = 3;
+      try { depth = Integer.parseInt(ctx.queryParam("depth")); } catch (Exception ignored) {}
+      depth = Math.min(depth, 10);
+
+      // Resolve root method info
+      Map<String, Object> rootInfo = resolveMethodInfo(method);
+
+      // Get direct callers
+      String methodName = method.contains("#") ? method.substring(method.indexOf('#') + 1) : method;
+      Set<String> callerFqns = callGraph.getCallers(methodName);
+
+      List<Map<String, Object>> callers = new ArrayList<>();
+      for (String cfqn : callerFqns) {
+        Map<String, Object> ci = resolveMethodInfo(cfqn);
+        ci.put("fqn", cfqn);
+        callers.add(ci);
+      }
+
+      // Get direct callees (depth-1 traversal)
+      List<CallEdge> callees = callGraph.getCallees(method);
+
+      List<Map<String, Object>> calleeList = new ArrayList<>();
+      for (CallEdge edge : callees) {
+        String calleeFqn = resolveCalleeFqn(edge);
+        Map<String, Object> ci = resolveMethodInfo(calleeFqn != null ? calleeFqn : edge.calleeName());
+        ci.put("fqn", calleeFqn != null ? calleeFqn : edge.calleeName());
+        ci.put("callLine", edge.line());
+        ci.put("receiver", edge.calleeReceiver());
+        calleeList.add(ci);
+      }
+
+      Map<String, Object> response = new LinkedHashMap<>();
+      response.put("method", method);
+      response.put("root", rootInfo);
+      response.put("callers", callers);
+      response.put("callees", calleeList);
+      response.put("depth", depth);
+
+      ctx.json(response);
+    });
+  }
+
+  /** Resolve a method FQN (e.g. "com.foo.Bar#doWork") to file/line info. */
+  private Map<String, Object> resolveMethodInfo(String methodFqn) {
+    Map<String, Object> info = new LinkedHashMap<>();
+    info.put("fqn", methodFqn);
+    info.put("filePath", "");
+    info.put("line", 0);
+    info.put("lineEnd", 0);
+
+    if (methodFqn == null || methodFqn.isBlank()) return info;
+
+    // Split into class FQN and method name
+    String classFqn;
+    String methodName;
+    int hashIdx = methodFqn.lastIndexOf('#');
+    if (hashIdx > 0) {
+      classFqn = methodFqn.substring(0, hashIdx);
+      methodName = methodFqn.substring(hashIdx + 1);
+    } else {
+      classFqn = methodFqn;
+      methodName = null;
+    }
+
+    var clsOpt = symbolTable.findDefinition(classFqn);
+    if (clsOpt.isEmpty()) return info;
+
+    ClassSymbol cls = clsOpt.get();
+    info.put("filePath", cls.filePath);
+
+    if (methodName != null) {
+      // Try to find the method in the class
+      MethodSymbol ms = cls.methods.get(methodName);
+      if (ms != null) {
+        info.put("line", ms.lineStart());
+        info.put("lineEnd", ms.lineEnd());
+        info.put("signature", ms.signature());
+        return info;
+      }
+      // Try with parentheses suffix (overloads stored as "name(params)")
+      for (var entry : cls.methods.entrySet()) {
+        if (entry.getKey().startsWith(methodName)) {
+          MethodSymbol m = entry.getValue();
+          info.put("line", m.lineStart());
+          info.put("lineEnd", m.lineEnd());
+          info.put("signature", m.signature());
+          return info;
+        }
+      }
+    }
+
+    // Fallback: class-level line
+    info.put("line", cls.lineStart);
+    info.put("lineEnd", cls.lineEnd);
+    return info;
+  }
+
+  /** Try to resolve a CallEdge's callee to a full method FQN. */
+  private String resolveCalleeFqn(CallEdge edge) {
+    if (edge.calleeReceiver() != null && !edge.calleeReceiver().isEmpty()) {
+      return edge.calleeReceiver() + "#" + edge.calleeName();
+    }
+    return null;
   }
 
   // --- Parse: JSP, Spring XML ---
@@ -987,6 +1103,16 @@ public class ApiRoutes {
       Map<String, Object> response = new java.util.LinkedHashMap<>(result);
       response.put("availableModes", keybindingsSvc.availableModes());
       ctx.json(response);
+    });
+  }
+
+  // --- Tools ---
+
+  private void registerToolRoutes(Javalin app) {
+    var routes = app.unsafe.routes;
+
+    routes.get("/api/tools", ctx -> {
+      ctx.json(toolDetector.detectAll());
     });
   }
 
