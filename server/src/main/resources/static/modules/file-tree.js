@@ -19,17 +19,39 @@ function toggleArrow(expanded) {
 // Cache for directory listings to avoid re-fetching
 const dirCache = new Map();
 
+async function getEntries(dirPath) {
+  if (dirCache.has(dirPath)) return dirCache.get(dirPath);
+  const res = await fetch('/api/file/tree?path=' + encodeURIComponent(dirPath));
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  const entries = await res.json();
+  dirCache.set(dirPath, entries);
+  return entries;
+}
+
+// Follow a chain of single-child directories. Returns { finalPath, names } where
+// names lists the directory names from the start through the chain end. When the
+// start dir has more than one entry (no chain), names has a single element.
+async function resolveChain(dirPath) {
+  const parts = dirPath.split('/').filter(s => s.length > 0);
+  // Label starts at this entry's own name (last segment), not the full path.
+  const names = parts.length ? [parts[parts.length - 1]] : [];
+  let current = dirPath;
+  for (let hop = 0; hop < 64; hop++) {
+    let entries;
+    try { entries = await getEntries(current); } catch (_) { break; }
+    if (entries.length === 1 && entries[0].type === 'directory') {
+      current = entries[0].path;
+      names.push(entries[0].name);
+    } else {
+      break;
+    }
+  }
+  return { finalPath: current, names };
+}
+
 async function loadDir(dirPath, target, depth) {
   try {
-    let entries;
-    if (dirCache.has(dirPath)) {
-      entries = dirCache.get(dirPath);
-    } else {
-      const res = await fetch('/api/file/tree?path=' + encodeURIComponent(dirPath));
-      if (!res.ok) throw new Error('HTTP ' + res.status);
-      entries = await res.json();
-      dirCache.set(dirPath, entries);
-    }
+    const entries = await getEntries(dirPath);
 
     for (const e of entries) {
       const el = document.createElement('div');
@@ -37,11 +59,20 @@ async function loadDir(dirPath, target, depth) {
       el.style.paddingLeft = (8 + depth * 16) + 'px';
 
       if (e.type === 'directory') {
+        // Collapse chains of single-child directories into one node
+        // (e.g. java/com/jolt shown as a single entry).
+        const chain = await resolveChain(e.path);
+        const collapsed = chain.names.length > 1;
+        const nodePath = collapsed ? chain.finalPath : e.path;
+        const label = collapsed ? chain.names.join('/') : e.name;
+
         el.setAttribute('role', 'treeitem');
         el.setAttribute('aria-expanded', 'false');
         el.setAttribute('tabindex', '-1');
-        el.innerHTML = toggleArrow(false) + '<span class="icon">' + dirIcon() + '</span><span class="tree-label">' + esc(e.name) + '</span>';
-        el.dataset.path = e.path;
+        el.title = nodePath;
+        el.innerHTML = toggleArrow(false) + '<span class="icon">' + dirIcon() + '</span><span class="tree-label">' + esc(label) + '</span>';
+        el.dataset.path = nodePath;
+        if (collapsed) el.dataset.collapsedChain = 'true';
 
         // Child container (hidden until expanded)
         const childContainer = document.createElement('div');
@@ -55,10 +86,10 @@ async function loadDir(dirPath, target, depth) {
           const isExpanded = childContainer.style.display !== 'none';
 
           if (!isExpanded && !loaded) {
-            // First expand: fetch children into the container
+            // First expand: fetch children of the (possibly collapsed) dir
             loaded = true;
             el.dataset.loaded = 'true';
-            await loadDir(e.path, childContainer, depth + 1);
+            await loadDir(nodePath, childContainer, depth + 1);
             markDirtyFiles();
           }
 
@@ -141,23 +172,33 @@ export async function revealInTree(path) {
   }
 
   let container = $fileTree;
+  let i = 0;
 
-  for (let i = 0; i < segments.length; i++) {
+  while (i < segments.length) {
     const currentPath = segments.slice(0, i + 1).join('/');
     const isLast = (i === segments.length - 1);
 
-    // Find the matching tree-item in the current container's direct children
+    // Find the matching tree-item: exact path, or a collapsed-chain node whose
+    // path lies deeper and contains currentPath (currentPath is an ancestor).
     let item = null;
+    let isCollapsedAncestor = false;
     for (const el of container.children) {
-      if (el.classList.contains('tree-item') && el.dataset.path === currentPath) {
-        item = el;
-        break;
+      if (el.classList.contains('tree-item') && el.dataset.path) {
+        if (el.dataset.path === currentPath) {
+          item = el;
+          break;
+        }
+        if (el.dataset.path.startsWith(currentPath + '/')) {
+          item = el;
+          isCollapsedAncestor = true;
+          break;
+        }
       }
     }
 
     if (!item) return; // path not found in tree
 
-    if (isLast) {
+    if (isLast && !isCollapsedAncestor) {
       // Target file: highlight and scroll into view
       $fileTree.querySelectorAll('.tree-item.active').forEach(a => a.classList.remove('active'));
       item.classList.add('active');
@@ -167,14 +208,14 @@ export async function revealInTree(path) {
       return;
     }
 
-    // Directory: ensure loaded and expanded, then descend into children
+    // Directory (or collapsed chain): ensure loaded and expanded, then descend
     const childContainer = item.nextElementSibling;
     if (!childContainer || !childContainer.classList.contains('tree-children')) return;
 
     if (!item.dataset.loaded) {
       item.dataset.loaded = 'true';
       const depth = Math.round((parseInt(item.style.paddingLeft, 10) - 8) / 16);
-      await loadDir(currentPath, childContainer, depth + 1);
+      await loadDir(item.dataset.path, childContainer, depth + 1);
     }
 
     childContainer.style.display = 'block';
@@ -183,6 +224,20 @@ export async function revealInTree(path) {
     item.setAttribute('aria-expanded', 'true');
 
     container = childContainer;
+
+    if (isCollapsedAncestor) {
+      // The node represents a deeper path; if it is the target itself, highlight it.
+      if (item.dataset.path === path) {
+        $fileTree.querySelectorAll('.tree-item.active').forEach(a => a.classList.remove('active'));
+        item.classList.add('active');
+        item.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      // Skip past the segments consumed by the collapsed chain
+      i = item.dataset.path.split('/').filter(s => s.length > 0).length;
+    } else {
+      i++;
+    }
   }
 }
 
