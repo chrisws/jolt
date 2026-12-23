@@ -118,6 +118,29 @@ public class SymbolTable {
   /** All indexed ClassSymbol objects (for aggregation queries). */
   public Collection<ClassSymbol> allClassSymbols() { return Collections.unmodifiableCollection(classes.values()); }
 
+  /**
+   * Drop every symbol and reference that belongs to one source file.
+   *
+   * @param filePaths absolute and project-relative forms of the changed file
+   * @return the number of classes removed
+   */
+  public int removeFile(Set<String> filePaths) {
+    int removed = 0;
+    for (var it = classes.entrySet().iterator(); it.hasNext();) {
+      ClassSymbol cs = it.next().getValue();
+      if (filePaths.contains(cs.filePath)) {
+        it.remove();
+        references.remove(cs.fqn);
+        removed++;
+      }
+    }
+    references.entrySet().removeIf(e -> e.getValue().removeIf(r -> filePaths.contains(r.filePath())));
+    if (removed > 0) {
+      log.info("Removed {} symbol(s) for changed file(s)", removed);
+    }
+    return removed;
+  }
+
   /** Clear the table (used on reindex). */
   public void clear() {
     classes.clear();

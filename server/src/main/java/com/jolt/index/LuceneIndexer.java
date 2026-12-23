@@ -397,6 +397,22 @@ public class LuceneIndexer implements AutoCloseable {
   private volatile boolean closed = false;
 
   /** Returns true if the index writer is still open. */
+  /**
+   * Remove every document belonging to one source file.
+   *
+   * <p>Symbol documents store an absolute {@code filePath} while raw FILE
+   * documents store a project-relative one, so both forms are deleted.
+   *
+   * @return the number of documents removed
+   */
+  public int removeFile(String filePath) throws IOException {
+    int removed = (int) writer.deleteDocuments(new Term("filePath", filePath));
+    log.debug("Removed {} doc(s) for {}", removed, filePath);
+    return removed;
+  }
+
+
+
   public boolean isOpen() { return !closed; }
 
   /** Returns the total document count in the index. */

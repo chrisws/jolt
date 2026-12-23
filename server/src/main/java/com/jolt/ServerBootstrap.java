@@ -26,6 +26,7 @@ import com.jolt.api.WsHub;
 import com.jolt.debug.DebugManager;
 import com.jolt.index.EmbeddingService;
 import com.jolt.index.IndexingService;
+import com.jolt.index.IncrementalIndexer;
 import com.jolt.index.LuceneIndexer;
 import com.jolt.nav.CallGraph;
 import com.jolt.nav.SymbolTable;
@@ -125,8 +126,10 @@ public final class ServerBootstrap {
     });
 
     // ─── File watcher ────────────────────────────────────────
+    IncrementalIndexer incremental = new IncrementalIndexer(homeDir, symbolTable, indexer);
     FileWatcher fileWatcher = new FileWatcher(homeDir, 300L);
     fileWatcher.addListener((List<FileChangeEvent> events) -> {
+      incremental.apply(events);
       for (FileChangeEvent evt : events) {
         wsHub.broadcastFileChange(evt.path(), evt.eventType());
       }
