@@ -42,11 +42,11 @@ public final class DefaultKeybindings {
         KeybindingsService.binding("Ctrl+W", "close_tab"),
         KeybindingsService.binding("Esc", "close_panel"),
 
-        // J2EE project-wide parsers
-        KeybindingsService.binding("Ctrl+Shift+B", "j2ee_webxml"),
-        KeybindingsService.binding("Ctrl+Alt+E", "j2ee_persistence"),
-        KeybindingsService.binding("Ctrl+Alt+N", "j2ee_annotations"),
-        KeybindingsService.binding("Ctrl+Alt+W", "j2ee_wiring_graph"),
+        // Wiring project-wide parsers
+        KeybindingsService.binding("Ctrl+Shift+B", "wiring_webxml"),
+        KeybindingsService.binding("Ctrl+Alt+E", "wiring_persistence"),
+        KeybindingsService.binding("Ctrl+Alt+N", "wiring_annotations"),
+        KeybindingsService.binding("Ctrl+Alt+W", "wiring_graph"),
 
         // Navigation (IntelliJ-style)
         KeybindingsService.binding("Ctrl+F12", "show_structure"),

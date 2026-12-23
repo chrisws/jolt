@@ -417,12 +417,12 @@ export async function showSpringBeans(path) {
   } catch (err) { $body.innerHTML = '<div class="empty-state"><span>' + esc(err.message) + '</span></div>'; }
 }
 
-/* ── J2EE: web.xml ────────────────────────────── */
+/* ── Wiring: web.xml ────────────────────────────── */
 
-export async function showJ2eeWebXml() {
-  openInspector('J2EE: web.xml');
+export async function showWiringWebXml() {
+  openInspector('Wiring: web.xml');
   try {
-    const res = await fetch('/api/j2ee/webxml');
+    const res = await fetch('/api/wiring/webxml');
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();
 
@@ -451,12 +451,12 @@ export async function showJ2eeWebXml() {
   } catch (err) { $body.innerHTML = '<div class="empty-state"><span>' + esc(err.message) + '</span></div>'; }
 }
 
-/* ── J2EE: persistence.xml ────────────────────── */
+/* ── Wiring: persistence.xml ────────────────────── */
 
-export async function showJ2eePersistence() {
-  openInspector('J2EE: Persistence');
+export async function showWiringPersistence() {
+  openInspector('Wiring: Persistence');
   try {
-    const res = await fetch('/api/j2ee/persistence');
+    const res = await fetch('/api/wiring/persistence');
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();
 
@@ -477,12 +477,12 @@ export async function showJ2eePersistence() {
   } catch (err) { $body.innerHTML = '<div class="empty-state"><span>' + esc(err.message) + '</span></div>'; }
 }
 
-/* ── J2EE: Annotations ────────────────────────── */
+/* ── Wiring: Annotations ────────────────────────── */
 
-export async function showJ2eeAnnotations() {
-  openInspector('J2EE: Annotations');
+export async function showWiringAnnotations() {
+  openInspector('Wiring: Annotations');
   try {
-    const res = await fetch('/api/j2ee/annotations');
+    const res = await fetch('/api/wiring/annotations');
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();
 
@@ -509,12 +509,12 @@ export async function showJ2eeAnnotations() {
   } catch (err) { $body.innerHTML = '<div class="empty-state"><span>' + esc(err.message) + '</span></div>'; }
 }
 
-/* ── J2EE: Wiring Graph ───────────────────────── */
+/* ── Wiring Graph ───────────────────────── */
 
-export async function showJ2eeWiringGraph() {
-  openInspector('J2EE: Wiring Graph');
+export async function showWiringGraph() {
+  openInspector('Wiring Graph');
   try {
-    const res = await fetch('/api/j2ee/wiring-graph');
+    const res = await fetch('/api/wiring/graph');
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();
 

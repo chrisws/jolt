@@ -2,7 +2,7 @@
 
 > **Status:** Planning / Discussion
 > **Not to be implemented in this sandbox.**
-> **Target:** Web-based code navigation & review tool for a 20+ year J2EE codebase.
+> **Target:** Web-based code navigation & review tool for a large java codebase.
 > **CLI:** `jolt` · **URL:** `https://jolt.internal`
 
 ---
@@ -10,7 +10,7 @@
 ## 1. Overview
 
 **Jolt** is a server-side Java code explorer that provides IntelliJ-like navigation
-over a large legacy J2EE codebase, accessible from a browser. The goal is
+over a large java codebase, accessible from a browser. The goal is
 **80% of the navigation value at 20% of the complexity** — not a full IDE, but a
 fast, shareable, server-hosted code browser with built-in git review for
 agent-made changes.
@@ -18,7 +18,7 @@ agent-made changes.
 ### 1.1 Goals
 - Fast full-text and symbol search across 100K–500K+ source files
 - Go-to-definition, find-references, class hierarchy, call graph
-- J2EE awareness: Spring XML, EJB annotations, JSP, `web.xml`, `persistence.xml`
+- Code awareness: Spring XML, EJB annotations, JSP, `web.xml`, `persistence.xml`
 - Browser-based UI with Monaco Editor, no local install required
 - Shareable via URL (team can open the same codebase in a browser)
 - **Git integration**: review agent-made changes via diff viewer, commit history,
@@ -99,7 +99,7 @@ Options:
 
 ```bash
 # Minimal: index CWD, serve on localhost:9000
-java -jar jolt.jar --home ~/projects/legacy-j2ee
+java -jar jolt.jar --home ~/projects/legacy-server-side
 
 # Custom port, specific branch
 java -jar jolt.jar --home ~/code/app --port 8080 --branch feature/payment
@@ -214,7 +214,7 @@ and embedded in the JAR. No separate web server needed.
 │  ┌──────────────────────────┴────────────────────────────────────┐ │
 │  │                  Navigation Engine                             │ │
 │  │  ┌─────────────┐  ┌──────────────┐  ┌──────────────────────┐ │ │
-│  │  │ Symbol Table│  │  Hierarchy   │  │  J2EE Wiring Resolver │ │ │
+│  │  │ Symbol Table│  │  Hierarchy   │  │   Resolver     │ │ │
 │  │  │ (in-mem)    │  │  Resolver    │  │  (Spring/EJB/JSP)    │ │ │
 │  │  └─────────────┘  └──────────────┘  └──────────────────────┘ │ │
 │  └──────────────────────────┬────────────────────────────────────┘ │
@@ -339,7 +339,7 @@ class MethodSymbol {
 | `GET` | `/api/file/tree?path=` | Directory listing |
 | `GET` | `/api/callgraph?method=&depth=` | Call graph (bounded depth) |
 | `GET` | `/api/annotations?name=` | Find all usages of an annotation |
-| `GET` | `/api/j2ee/beans?context=` | Spring/EJB bean definitions |
+| `GET` | `/api/wiring/beans?context=` | Spring/EJB bean definitions |
 | `GET` | `/api/status` | Index status, file count, last update |
 | `POST` | `/api/reindex` | Trigger full re-index |
 | `GET` | `/api/git/log?branch=&limit=&author=` | Commit history (filterable by author/agent) |
@@ -391,7 +391,7 @@ class MethodSymbol {
 | `.sql` | Text only | Full-text index |
 | **Unparseable** | Raw text | FILE doc only, flagged `parseError: true` |
 
-### 7.3 J2EE Wiring Resolution
+### 7.3 Java server code resolution
 This is the hardest parsing sub-problem:
 
 - **Spring XML**: Parse `<bean id="foo" class="com.foo.Foo"/>` → link bean ID to class
@@ -644,7 +644,7 @@ This means **navigation always reflects the currently-checked-out state**.
 #### Language Coverage
 
 Monaco ships with built-in language support. We register additional
-languages for J2EE-specific file types:
+languages for target file types:
 
 | File Extension | Monaco Language | Source |
 |---|---|---|
@@ -861,7 +861,7 @@ https://explorer.internal/?file=src/com/foo/Bar.java&line=42&symbol=method1&bran
   EL expressions, JSP tags, directives)
 - [ ] Spring XML bean resolution
 - [ ] WebSocket live search
-- **Exit criteria:** Can navigate a 50K-file J2EE project with DI-aware references.
+- **Exit criteria:** Can navigate a 50K-file Java Server-Side project with DI-aware references.
 
 ### Phase 3 — Git Review (4–6 weeks)
 - [ ] JGit service layer: log, diff, branches, commit detail
@@ -877,7 +877,7 @@ https://explorer.internal/?file=src/com/foo/Bar.java&line=42&symbol=method1&bran
 - **Exit criteria:** Can review an agent's branch, read diffs with syntax
   highlighting, navigate into changed code, and revert a bad commit.
 
-### Phase 4 — J2EE Depth (4–6 weeks)
+### Phase 4 — Wiring Depth (4–6 weeks)
 - [ ] EJB annotation resolution
 - [ ] `web.xml` servlet/filter mapping
 - [ ] `persistence.xml` entity mapping
@@ -906,7 +906,7 @@ https://explorer.internal/?file=src/com/foo/Bar.java&line=42&symbol=method1&bran
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
 | Legacy Java syntax breaks JDT parser | High | Medium | Graceful degradation: index as raw text, flag `parseError`. Custom pre-processor for known edge cases. |
-| J2EE wiring is too complex for v1 | Medium | High | Defer to Phase 3. Ship Java-only navigation first. |
+| Wiring resolution is too complex for v1 | Medium | High | Defer to Phase 3. Ship Java-only navigation first. |
 | Memory pressure at 500K+ files | Medium | Medium | Profile early (Phase 1). Consider off-heap symbol table or partitioned index. |
 | Scope creep toward "full IDE" | High | High | Strict non-goals list. Phase gates. Say no to editing/refactoring. |
 | Monaco performance with large files | Low | Medium | Virtualise. Stream file content. Cap editor at 10K lines. |
@@ -951,7 +951,7 @@ jolt/
 │   │   │   ├── index/        # Lucene index management
 │   │   │   ├── parse/        # JDT, XML, JSP parsers
 │   │   │   ├── nav/          # Symbol table, hierarchy, call graph
-│   │   │   ├── j2ee/         # Spring, EJB, JSP wiring
+│   │   │   ├── wiring/       # Spring, EJB, JSP wiring
 │   │   │   ├── git/          # JGit service, agent tracking, diff gen
 │   │   │   ├── model/        # ClassSymbol, MethodSymbol, CommitInfo, etc.
 │   │   │   └── watch/        # File watcher, .jolt/ directory management

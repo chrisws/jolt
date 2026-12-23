@@ -19,7 +19,7 @@ A server-side code explorer with IntelliJ-like navigation, accessible from a bro
 - **Authentication**: bootstrap-token → session-cookie flow; optional open mode for trusted networks
 - **Tool detection**: automatic probing of clang, gdb, jdb, cmake, git with version reporting
 - **Browser-based UI** with plain ES6 + highlight.js — modularized into 20 JS modules; no local install, no npm
-- **Multi-tab editor** with live file-change indicators (WebSocket push)
+- **Multi-tab viewer** with live file-change indicators (WebSocket push)
 - **File tree browser** with directory navigation
 - **Breadcrumbs** for package/class context
 - **Quick Open** (Ctrl+P) — fuzzy file/symbol jump dialog with keyboard navigation
@@ -27,7 +27,6 @@ A server-side code explorer with IntelliJ-like navigation, accessible from a bro
 - **Git integration**: commit log with author/prefix filtering, multi-mode diffs (unified, side-by-side, inline, word-level), branch listing, per-line blame gutter
 - **JSP parsing**: element extraction, include resolution, taglib URIs
 - **Spring XML parsing**: bean definitions, component-scan paths, imports
-- **J2EE wiring**: web.xml servlet/filter mapping, persistence.xml entities, EJB/DI annotation scanning, DI wiring graph (nodes + edges)
 - **Live file watching**: UI updates automatically when files change on disk (WatchService + debounce)
 - **Syntax highlighting** for Java, C/C++, JS/TS, XML, JSP, SQL, YAML, properties, shell, Kotlin, Groovy, Markdown and more
 - **Bookmarks**: save/restore file+line positions with labels; recent-files tracking; search history
@@ -291,7 +290,7 @@ The frontend is plain ES6 with no build step. Edit files in `server/src/main/res
 | Frontend / UI              | ✅ Stable       | 20 ES6 modules, multi-tab, dark/light themes          |
 | Authentication             | ✅ Stable       | Token → cookie flow; open mode for dev                |
 | File watching              | ✅ Stable       | WatchService + WebSocket push + debounce              |
-| J2EE / Spring wiring       | ✅ Functional   | Bean scan, DI graph, web.xml mapping                  |
+| Java server                | ✅ Functional   | Bean scan, DI graph, web.xml mapping                  |
 | Code editing / refactoring | ❌ Out of scope | v1 is read-only navigation                            |
 
 ---

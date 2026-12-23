@@ -172,11 +172,11 @@ export async function initKeybindings() {
   registerAction('parse_jsp', () => { getActivePath().then(p => { if (p) import('./inspector.js').then(m => m.showJspParse(p)); }); });
   registerAction('parse_spring', () => { getActivePath().then(p => { if (p) import('./inspector.js').then(m => m.showSpringBeans(p)); }); });
 
-  // Parser panels — project-wide J2EE
-  registerAction('j2ee_webxml', () => import('./inspector.js').then(m => m.showJ2eeWebXml()));
-  registerAction('j2ee_persistence', () => import('./inspector.js').then(m => m.showJ2eePersistence()));
-  registerAction('j2ee_annotations', () => import('./inspector.js').then(m => m.showJ2eeAnnotations()));
-  registerAction('j2ee_wiring_graph', () => import('./inspector.js').then(m => m.showJ2eeWiringGraph()));
+  // Parser panels — project-wide wiring
+  registerAction('wiring_webxml', () => import('./inspector.js').then(m => m.showWiringWebXml()));
+  registerAction('wiring_persistence', () => import('./inspector.js').then(m => m.showWiringPersistence()));
+  registerAction('wiring_annotations', () => import('./inspector.js').then(m => m.showWiringAnnotations()));
+  registerAction('wiring_graph', () => import('./inspector.js').then(m => m.showWiringGraph()));
 
   registerAction('quick_file_open', () => { if (window._openQuickOpen) window._openQuickOpen(); });
 
