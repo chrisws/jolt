@@ -161,12 +161,12 @@ export async function initKeybindings() {
   registerAction('prev_tab', () => import('./tabs.js').then(m => cycleTab(m, -1)));
   registerAction('open_git_log', () => { location.hash = '#/git/commits'; });
 
-  // Navigation actions — open inspector panel with results
-  registerAction('go_to_definition', () => { getActiveSymbol().then(s => { if (s) import('./inspector.js').then(m => m.showDefinition(s)); }); });
-  registerAction('find_references', () => { getActiveSymbol().then(s => { if (s) import('./inspector.js').then(m => m.showReferences(s)); }); });
-  registerAction('show_hierarchy', () => { getActiveSymbol().then(s => { if (s) import('./inspector.js').then(m => m.showHierarchy(s)); }); });
-  registerAction('show_call_graph', () => { getActiveSymbol().then(s => { if (s) import('./inspector.js').then(m => m.showCallHierarchy(s, 3)); }); });
-  registerAction('who_calls_me', () => { getActiveSymbol().then(s => { if (s) import('./inspector.js').then(m => m.showCallers(s)); }); });
+  // Navigation actions — resolve symbol at caret, open inspector panel
+  registerAction('go_to_definition', () => { getActiveSymbol().then(t => { if (t) import('./inspector.js').then(m => m.showDefinition(t.fqn)); }); });
+  registerAction('find_references', () => { getActiveSymbol().then(t => { if (t) import('./inspector.js').then(m => m.showReferences(t.fqn)); }); });
+  registerAction('show_hierarchy', () => { getActiveSymbol().then(t => { if (t) import('./inspector.js').then(m => m.showHierarchy(classOf(t.fqn))); }); });
+  registerAction('show_call_graph', () => { getActiveSymbol().then(t => { if (t) import('./inspector.js').then(m => m.showCallHierarchy(t.fqn, 3)); }); });
+  registerAction('who_calls_me', () => { getActiveSymbol().then(t => { if (t) import('./inspector.js').then(m => m.showCallers(t.fqn)); }); });
 
   // Parser panels — file-specific (use active tab path)
   registerAction('parse_jsp', () => { getActivePath().then(p => { if (p) import('./inspector.js').then(m => m.showJspParse(p)); }); });
@@ -202,10 +202,10 @@ export async function initKeybindings() {
   registerAction('show_structure', () => { getActivePath().then(p => { if (p) import('./inspector.js').then(m => m.showFileStructure(p)); }); });
 
   // Go to Implementation (Ctrl+Alt+B)
-  registerAction('go_to_implementation', () => { getActiveSymbol().then(s => { if (s) import('./inspector.js').then(m => m.showImplementations(s)); }); });
+  registerAction('go_to_implementation', () => { getActiveSymbol().then(t => { if (t) import('./inspector.js').then(m => m.showImplementations(classOf(t.fqn))); }); });
 
   // Super Method (Ctrl+U)
-  registerAction('super_method', () => { getActiveSymbol().then(s => { if (s) import('./inspector.js').then(m => m.showSuperMethod(s, s)); }); });
+  registerAction('super_method', () => { getActiveSymbol().then(t => { if (t) import('./inspector.js').then(m => m.showSuperMethod(classOf(t.fqn), methodOf(t.fqn))); }); });
 
   // Toggle Bookmark (Ctrl+D) — bookmark first visible line in active file
   registerAction('toggle_bookmark', () => {
@@ -244,17 +244,24 @@ function cycleTab(tabsModule, dir) {
 }
 
 
-/* ── Get symbol under cursor (from active tab file) ── */
+/* ── Get symbol under cursor (resolved via nav-target) ── */
 
 function getActiveSymbol() {
-  return import('./tabs.js').then(tabs => {
-    const path = tabs.state.activeTab;
-    if (!path) return null;
-    // Extract filename as a best-effort symbol hint
-    // Full symbol extraction would need AST — for now use filename without extension
-    const name = path.split('/').pop().replace(/\.[^.]+$/, '');
-    return name || null;
-  });
+  return import('./nav-target.js')
+    .then((nav) => nav.resolveCaret())
+    .then((target) => (target && target.fqn) ? target : null);
+}
+
+/** Class portion of an FQN (com.foo.Bar from com.foo.Bar#method). */
+function classOf(fqn) {
+  const i = fqn.indexOf('#');
+  return i >= 0 ? fqn.slice(0, i) : fqn;
+}
+
+/** Method name portion of an FQN (method from com.foo.Bar#method). */
+function methodOf(fqn) {
+  const i = fqn.indexOf('#');
+  return i >= 0 ? fqn.slice(i + 1) : fqn;
 }
 
 /* ── Get active tab file path ─────────────────────── */

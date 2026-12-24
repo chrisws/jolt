@@ -1586,17 +1586,45 @@ kbd {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: 0 4px 16px rgba(0,0,0,0.4);
-  min-width: 160px;
+  min-width: 220px;
   padding: var(--sp-1) 0;
 }
 
 .context-menu-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
   padding: var(--sp-1) var(--sp-3);
   cursor: pointer;
   font-size: var(--fs-small);
 }
 
-.context-menu-item:hover { background: var(--accent-dim); color: #fff; }
+.context-menu-item:hover,
+.context-menu-item.active { background: var(--accent-dim); color: #fff; }
+
+.context-menu-item.disabled { opacity: 0.45; cursor: default; }
+
+.context-menu-label { flex: 1; }
+
+.context-menu-shortcut {
+  color: var(--text-muted);
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+
+.context-menu-item:hover .context-menu-shortcut,
+.context-menu-item.active .context-menu-shortcut { color: #fff; }
+
+.context-menu-sep {
+  height: 1px;
+  margin: var(--sp-1) 0;
+  background: var(--border);
+}
+
+/* Nav-mode affordance: Ctrl/Meta held → code lines look clickable */
+body.nav-mode .code-line { cursor: pointer; }
+body.nav-mode .code-line:hover .line-content { text-decoration: underline; }
 
 /* ── Resizable divider ───────────────────────── */
 .divider {

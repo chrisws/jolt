@@ -1,13 +1,18 @@
 import { authFetch } from './url-utils.js';
+import { resolveAt, columnFromPoint, setCaret } from './nav-target.js';
 
 const $viewer  = document.getElementById('code-viewer');
 const $crumb   = document.getElementById('breadcrumb');
+
+let _activePath = null;   // path of the file currently rendered
+let _pendingNav = null;   // { path, line } — scroll target after next load
 
 function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
 
 let _mdMode = 'rendered'; // 'raw' | 'rendered'
 
 export async function loadFile(path) {
+  _activePath = path;
   // Clear lint/problems on file switch
   clearProblems();
 
@@ -43,6 +48,13 @@ export async function loadFile(path) {
     });
 
     $viewer.focus();
+
+    // Scroll to a pending navigation target (go-to-definition / menu).
+    if (_pendingNav && _pendingNav.path === path) {
+      const ln = _pendingNav.line;
+      _pendingNav = null;
+      gotoLine(ln);
+    }
   } catch (err) {
     $viewer.innerHTML = '<div class="empty-state"><span>Failed: ' + esc(err.message) + '</span></div>';
   }
@@ -383,6 +395,12 @@ export function gotoLine(n) {
   setTimeout(() => el.classList.remove('line-flash'), 1200);
 }
 
+/** Open a file in a tab and scroll to a specific line (go-to-definition). */
+export function openAtLine(path, line) {
+  _pendingNav = { path, line };
+  import('./tabs.js').then(m => m.openTab(path));
+}
+
 export function initFileViewer() {
   const $btn = document.getElementById('blame-toggle');
   if ($btn) {
@@ -410,6 +428,44 @@ export function initFileViewer() {
   if ($close) {
     $close.addEventListener('click', () => { clearProblems(); });
   }
+
+  // Ctrl/Cmd+Click → go to definition of the symbol under the cursor.
+  $viewer.addEventListener('click', (e) => {
+    if (!(e.ctrlKey || e.metaKey)) return;
+    const lineEl = e.target.closest('.code-line');
+    if (!lineEl || !lineEl.dataset.line) return;
+    e.preventDefault();
+    const path = _activePath;
+    if (!path) return;
+    const line = Number(lineEl.dataset.line);
+    const lineContent = lineEl.querySelector('.line-content');
+    const col = lineContent ? columnFromPoint(lineContent, e.clientX, e.clientY) : 1;
+    resolveAt(path, line, col).then(target => {
+      if (target && target.filePath && target.line > 0) {
+        openAtLine(target.filePath, target.line);
+      }
+    });
+  });
+
+  // Track the caret (hovered line + column) for keybinding-driven navigation.
+  $viewer.addEventListener('mousemove', (e) => {
+    const lineEl = e.target.closest('.code-line');
+    if (!lineEl || !lineEl.dataset.line || !_activePath) return;
+    const line = Number(lineEl.dataset.line);
+    const lineContent = lineEl.querySelector('.line-content');
+    const col = lineContent ? columnFromPoint(lineContent, e.clientX, e.clientY) : 1;
+    setCaret(_activePath, line, col);
+  });
+
+  // Nav-mode affordance: highlight clickable lines while Ctrl/Meta is held.
+  const setNavMode = (on) => document.body.classList.toggle('nav-mode', on);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Control' || e.key === 'Meta') setNavMode(true);
+  });
+  window.addEventListener('keyup', (e) => {
+    if (e.key === 'Control' || e.key === 'Meta') setNavMode(false);
+  });
+  window.addEventListener('blur', () => setNavMode(false));
 
   // Clear blame gutter + problems when switching files
   window._joltClearBlame = removeBlameGutter;

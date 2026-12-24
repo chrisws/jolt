@@ -1,46 +1,188 @@
+import { resolveAt, columnFromPoint, setCaret } from './nav-target.js';
+
 const $menu = document.createElement('div');
 $menu.className = 'context-menu';
 $menu.style.display = 'none';
 document.body.appendChild($menu);
 
 let activeTarget = null;
+let actionableItems = [];
+let activeIndex = -1;
+
+/* ── Menu rendering ─────────────────────────────── */
 
 function showMenu(x, y, items) {
   $menu.innerHTML = '';
+  actionableItems = [];
+  activeIndex = -1;
+
   for (const item of items) {
+    if (item.separator) {
+      const sep = document.createElement('div');
+      sep.className = 'context-menu-sep';
+      $menu.appendChild(sep);
+      continue;
+    }
+
     const el = document.createElement('div');
     el.className = 'context-menu-item';
-    el.textContent = item.label;
-    el.addEventListener('click', (e) => {
-      e.stopPropagation();
-      hideMenu();
-      item.action();
-    });
+    if (item.disabled) el.classList.add('disabled');
+
+    const label = document.createElement('span');
+    label.className = 'context-menu-label';
+    label.textContent = item.label;
+    el.appendChild(label);
+
+    if (item.shortcut) {
+      const sc = document.createElement('span');
+      sc.className = 'context-menu-shortcut';
+      sc.textContent = item.shortcut;
+      el.appendChild(sc);
+    }
+
+    if (!item.disabled) {
+      actionableItems.push({ el, item });
+      el.addEventListener('click', (e) => {
+        e.stopPropagation();
+        hideMenu();
+        item.action();
+      });
+      el.addEventListener('mouseenter', () => {
+        setActiveIndex(actionableItems.findIndex((a) => a.el === el));
+      });
+    }
+
     $menu.appendChild(el);
   }
 
-  // Position: keep within viewport
+  $menu.style.display = 'block';
+  positionMenu(x, y);
+}
+
+function positionMenu(x, y) {
   const rect = $menu.getBoundingClientRect();
-  const menuW = 180;
-  const menuH = items.length * 32;
+  const menuW = rect.width || 240;
+  const menuH = rect.height || 200;
   let px = x;
   let py = y;
   if (px + menuW > window.innerWidth) px = window.innerWidth - menuW - 4;
   if (py + menuH > window.innerHeight) py = window.innerHeight - menuH - 4;
-
   $menu.style.left = px + 'px';
   $menu.style.top = py + 'px';
-  $menu.style.display = 'block';
+}
+
+function setActiveIndex(idx) {
+  activeIndex = idx;
+  for (const a of actionableItems) a.el.classList.remove('active');
+  if (idx >= 0 && idx < actionableItems.length) {
+    actionableItems[idx].el.classList.add('active');
+    actionableItems[idx].el.scrollIntoView({ block: 'nearest' });
+  }
 }
 
 function hideMenu() {
   $menu.style.display = 'none';
   activeTarget = null;
+  actionableItems = [];
+  activeIndex = -1;
 }
 
 function copyToClipboard(text) {
   navigator.clipboard.writeText(text).catch(() => {});
 }
+
+/* ── Code-viewer menu builder ───────────────────── */
+
+function buildCodeMenuItems($viewer, target) {
+  const items = [];
+
+  items.push({
+    label: 'Copy Selection',
+    action: () => {
+      const sel = window.getSelection();
+      if (sel && sel.toString()) copyToClipboard(sel.toString());
+    },
+  });
+  items.push({
+    label: 'Copy All',
+    action: () => copyToClipboard($viewer.innerText),
+  });
+
+  if (!target || target.kind === 'NONE' || !target.fqn) {
+    return items;
+  }
+
+  const fqn = target.fqn;
+  const filePath = target.filePath;
+  const line = target.line;
+  const name = target.name || '';
+
+  items.push({ separator: true });
+  items.push({
+    label: 'Go to Definition',
+    shortcut: 'Ctrl+Click',
+    action: () => import('./file-viewer.js').then((m) => m.openAtLine(filePath, line)),
+  });
+  items.push({
+    label: 'Peek Definition',
+    action: () => import('./inspector.js').then((m) => m.showDefinition(fqn)),
+  });
+  items.push({
+    label: 'Find References',
+    shortcut: 'Alt+F7',
+    action: () => import('./inspector.js').then((m) => m.showReferences(fqn)),
+  });
+  items.push({
+    label: 'Go to Implementation',
+    shortcut: 'Ctrl+Alt+B',
+    action: () => import('./inspector.js').then((m) => m.showImplementations(fqn)),
+  });
+
+  items.push({ separator: true });
+  items.push({
+    label: 'Call Hierarchy',
+    action: () => import('./inspector.js').then((m) => m.showCallHierarchy(fqn, 3)),
+  });
+  items.push({
+    label: 'Who Calls Me',
+    action: () => import('./inspector.js').then((m) => m.showCallers(fqn)),
+  });
+  if (target.kind === 'CLASS') {
+    items.push({
+      label: 'Type Hierarchy',
+      shortcut: 'Ctrl+H',
+      action: () => import('./inspector.js').then((m) => m.showHierarchy(fqn)),
+    });
+  }
+
+  items.push({ separator: true });
+  items.push({
+    label: 'Open in New Tab',
+    action: () => import('./tabs.js').then((m) => m.openTab(filePath)),
+  });
+  items.push({
+    label: 'Copy FQN',
+    action: () => copyToClipboard(fqn),
+  });
+  items.push({
+    label: 'Copy Link to Symbol',
+    action: () => {
+      const url = location.origin + location.pathname +
+        '?file=' + encodeURIComponent(filePath) +
+        '&line=' + encodeURIComponent(line) +
+        '&symbol=' + encodeURIComponent(name);
+      copyToClipboard(url);
+    },
+  });
+  items.push({
+    label: 'Report Issue',
+    action: () => import('./user-data.js').then((m) => m.reportCodeIssue(filePath, line)),
+  });
+
+  return items;
+}
+
+/* ── Init ───────────────────────────────────────── */
 
 export function initContextMenu() {
 
@@ -57,12 +199,15 @@ export function initContextMenu() {
 
       const items = [
         { label: 'Copy Path', action: () => copyToClipboard(path) },
-        { label: 'Open in Tab', action: () => import('./tabs.js').then(m => m.openTab(path)) },
+        { label: 'Open in Tab', action: () => import('./tabs.js').then((m) => m.openTab(path)) },
       ];
 
       // Only show Bookmark for files (non-directories)
       if (!item.querySelector('.tree-toggle')) {
-        items.push({ label: 'Bookmark', action: () => import('./user-data.js').then(m => m.addBookmark(path)) });
+        items.push({
+          label: 'Bookmark',
+          action: () => { if (window._joltAddBookmark) window._joltAddBookmark(path, 1); },
+        });
       }
 
       showMenu(e.clientX, e.clientY, items);
@@ -75,51 +220,63 @@ export function initContextMenu() {
     $viewer.addEventListener('contextmenu', async (e) => {
       e.preventDefault();
 
-      const items = [
-        { label: 'Copy Selection', action: () => {
-          const sel = window.getSelection();
-          if (sel.toString()) copyToClipboard(sel.toString());
-        }},
-        { label: 'Copy All', action: () => {
-          copyToClipboard($viewer.innerText);
-        }},
-      ];
-
-      // Detect enclosing function from selection → add Call Hierarchy option
-      const funcInfo = await detectEnclosingFunction($viewer);
-      if (funcInfo) {
-        items.push({ label: '─', action: () => {} }); // separator visual
-        items.push({ label: 'Show Call Hierarchy', action: () => {
-          import('./inspector.js').then(m => m.showCallHierarchy(funcInfo.fqn, 3));
-        }});
-        items.push({ label: 'Who Calls Me', action: () => {
-          import('./inspector.js').then(m => m.showCallers(funcInfo.fqn));
-        }});
+      let target = null;
+      const lineEl = e.target.closest('.code-line');
+      if (lineEl) {
+        const line = Number(lineEl.dataset.line);
+        const lineContent = lineEl.querySelector('.line-content') || lineEl;
+        const col = columnFromPoint(lineContent, e.clientX, e.clientY);
+        const tabs = await import('./tabs.js');
+        const path = tabs.state.activeTab;
+        setCaret(path, line, col);
+        target = await resolveAt(path, line, col);
       }
 
+      const items = buildCodeMenuItems($viewer, target);
       showMenu(e.clientX, e.clientY, items);
     });
 
-    // Also support double-click on a function signature line to open call hierarchy
+    // Double-click on a function signature line → call hierarchy
     $viewer.addEventListener('dblclick', async (e) => {
       const lineEl = e.target.closest('.code-line');
       if (!lineEl) return;
-
       const funcInfo = await detectLineFunction($viewer, Number(lineEl.dataset.line));
       if (funcInfo) {
-        import('./inspector.js').then(m => m.showCallHierarchy(funcInfo.fqn, 3));
+        import('./inspector.js').then((m) => m.showCallHierarchy(funcInfo.fqn, 3));
       }
     });
   }
 
-  // ── Global dismiss ──────────────────────────
+  // ── Global dismiss + arrow-key navigation ───
   document.addEventListener('click', hideMenu);
   document.addEventListener('contextmenu', (e) => {
     if (!e.target.closest('.tree-item') && !e.target.closest('#code-viewer')) {
       hideMenu();
     }
   });
-  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideMenu(); });
+
+  document.addEventListener('keydown', (e) => {
+    if ($menu.style.display !== 'block') {
+      if (e.key === 'Escape') hideMenu();
+      return;
+    }
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setActiveIndex(Math.min(activeIndex + 1, actionableItems.length - 1));
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setActiveIndex(Math.max(activeIndex - 1, 0));
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if (activeIndex >= 0 && activeIndex < actionableItems.length) {
+        const item = actionableItems[activeIndex].item;
+        hideMenu();
+        item.action();
+      }
+    } else if (e.key === 'Escape') {
+      hideMenu();
+    }
+  });
 
   // Scroll also dismisses
   window.addEventListener('scroll', hideMenu, true);

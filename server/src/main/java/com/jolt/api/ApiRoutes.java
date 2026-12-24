@@ -27,6 +27,7 @@ import com.jolt.index.LuceneIndexer;
 import com.jolt.model.*;
 import com.jolt.nav.CallGraph;
 import com.jolt.nav.SymbolTable;
+import com.jolt.nav.SymbolResolver;
 import com.jolt.parse.FileWalker;
 import com.jolt.parse.JavaParser;
 import com.jolt.util.ApiError;
@@ -49,6 +50,7 @@ public class ApiRoutes {
   private static final Logger log = LoggerFactory.getLogger(ApiRoutes.class);
 
   private final SymbolTable symbolTable;
+  private final SymbolResolver symbolResolver;
   private final LuceneIndexer indexer;
   private final Path homeDir;
   private final FeedbackService feedback;
@@ -81,6 +83,7 @@ public class ApiRoutes {
     this.blameSvc = new BlameService(this.homeDir);
     this.dashboard = new DashboardService(this.homeDir);
     this.callGraph = callGraph;
+    this.symbolResolver = new SymbolResolver(symbolTable);
     this.gitSvc = new GitService(this.homeDir);
     this.settingsSvc = new SettingsService(this.homeDir);
     this.keybindingsSvc = new KeybindingsService();
@@ -365,6 +368,33 @@ public class ApiRoutes {
 
   private void registerNavigationRoutes(Javalin app) {
     var routes = app.unsafe.routes;
+    routes.get("/api/nav/target", ctx -> {
+      String path = ctx.queryParam("path");
+      if (path == null || path.isBlank()) { ctx.status(400).result("Missing 'path' parameter"); return; }
+      int line = 1;
+      try { line = Integer.parseInt(ctx.queryParam("line")); } catch (Exception ignored) {}
+      int col = 1;
+      try { col = Integer.parseInt(ctx.queryParam("col")); } catch (Exception ignored) {}
+
+      String lineText = "";
+      try {
+        var all = Files.readAllLines(homeDir.resolve(path));
+        if (line >= 1 && line <= all.size()) { lineText = all.get(line - 1); }
+      } catch (IOException e) {
+        log.debug("Could not read line text for {}: {}", path, e.getMessage());
+      }
+
+      var target = symbolResolver.resolve(path, line, col, lineText);
+      Map<String, Object> response = new LinkedHashMap<>();
+      response.put("kind", target.kind().name());
+      response.put("fqn", target.fqn());
+      response.put("name", target.name());
+      response.put("filePath", target.filePath());
+      response.put("line", target.line());
+      response.put("ambiguous", target.ambiguous());
+      response.put("candidates", target.candidates());
+      ctx.json(response);
+    });
 
     routes.get("/api/definition", ctx -> {
       String symbol = ctx.queryParam("symbol");
