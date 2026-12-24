@@ -16,6 +16,7 @@ usage() {
   echo "  (none)    Build server JAR"
   echo "  build     Build server JAR"
   echo "  run       Start Jolt server"
+  echo "  ui        Start Jolt desktop UI (JavaFX WebView)"
   echo "  dev       Run from source with live-reload (open browser with ?dev)"
   echo "  index     Force full re-index, then start server"
   echo ""
@@ -40,6 +41,8 @@ case "$CMD" in
   build)   build_server ;;
   run)     : > .jolt/feedback.jsonl
            java ${JAVA_OPTS} -jar "$JAR" "$@" 2>&1 | tee jolt.log ;;
+  ui)      build_server
+           java ${JAVA_OPTS} -cp "$JAR" com.jolt.JoltDesktopLauncher "$@" ;;
   dev)     # Start Javalin in background, then Python HMR dev server in foreground
            mvn -f server/pom.xml compile exec:java -Dexec.mainClass=com.jolt.JoltApp -Dexec.args="$@" -q &
            JAVLIN_PID=$!
