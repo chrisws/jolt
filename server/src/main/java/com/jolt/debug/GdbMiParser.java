@@ -97,4 +97,52 @@ public final class GdbMiParser {
 
     return vars;
   }
+
+  /** Parse a {@code ^done,stack=[...]} response into a StackFrame list. */
+  public static List<StackFrame> parseStackFrames(String line) {
+    List<StackFrame> frames = new ArrayList<>();
+    int start = line.indexOf("stack=[");
+    if (start < 0) return frames;
+    start += "stack=[".length();
+    int end = line.lastIndexOf(']');
+    if (end < 0) end = line.length();
+    String content = line.substring(start, end);
+
+    int pos = 0;
+    while (pos < content.length()) {
+      int braceStart = content.indexOf('{', pos);
+      if (braceStart < 0) break;
+      int braceEnd = content.indexOf('}', braceStart);
+      if (braceEnd < 0) break;
+
+      String entry = content.substring(braceStart + 1, braceEnd);
+      String level = extractField(entry, "level");
+      String func = extractField(entry, "func");
+      String file = extractField(entry, "file");
+      int ln = parseIntField(entry, "line");
+
+      int idx = level != null ? safeInt(level) : frames.size();
+      String[] names = splitFunction(func);
+      frames.add(new StackFrame(idx, names[0], names[1], file, ln));
+      pos = braceEnd + 1;
+    }
+    return frames;
+  }
+
+  /** Extract the {@code value="..."} field from a {@code ^done,value="..."} response. */
+  public static String extractValue(String line) {
+    return extractField(line, "value");
+  }
+
+  /** Split a C/C++ function name on {@code ::} into {className, methodName}. */
+  public static String[] splitFunction(String func) {
+    if (func == null) return new String[]{"?", "?"};
+    int idx = func.lastIndexOf("::");
+    if (idx < 0) return new String[]{func, func};
+    return new String[]{func.substring(0, idx), func.substring(idx + 2)};
+  }
+
+  private static int safeInt(String s) {
+    try { return Integer.parseInt(s); } catch (Exception e) { return 0; }
+  }
 }

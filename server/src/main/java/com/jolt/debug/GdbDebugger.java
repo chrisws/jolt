@@ -21,17 +21,26 @@ package com.jolt.debug;
 import java.io.*;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
- * C++ debugger backend using GDB's Machine Interface (MI) protocol.
- * Spawns {@code gdb --interpreter=mi <binary>} and communicates via stdin/stdout.
+ * C/C++ debugger backend using GDB's Machine Interface (MI) protocol.
+ *
+ * <p>Spawns {@code gdb --interpreter=mi} and communicates over stdin/stdout. Each
+ * command is sent with a unique token; the reader thread correlates result records
+ * back to the waiting caller via a per-token response queue, while asynchronous
+ * records ({@code *stopped}, {@code *running}, {@code =console-stream}) are turned
+ * into {@link DebugEvent}s.
+ *
+ * <p>Three attach modes are supported: launch a binary, attach to a PID, or attach
+ * to a remote target ({@code target remote host:port}).
  */
 public class GdbDebugger implements DebuggerBackend {
 
   private Process process;         // GDB process
-  private Process targetProcess;   // the user's binary
+  private Process targetProcess;   // the user's binary (null in remote-attach mode)
   private BufferedWriter gdbIn;
   private BufferedReader gdbOut;
 
@@ -44,7 +53,11 @@ public class GdbDebugger implements DebuggerBackend {
   private final AtomicReference<String> currentThread = new AtomicReference<>("main");
 
   private final Map<String, String> breakpoints = new ConcurrentHashMap<>();
-  private int bpCounter = 0;
+  private final AtomicInteger bpCounter = new AtomicInteger(0);
+
+  /** Token → queue of result records for the command that owns that token. */
+  private final Map<Integer, BlockingQueue<String>> pendingResponses = new ConcurrentHashMap<>();
+  private final AtomicInteger tokenCounter = new AtomicInteger(0);
 
   private volatile Consumer<DebugEvent> eventCallback;
   private Thread readerThread;
@@ -58,26 +71,51 @@ public class GdbDebugger implements DebuggerBackend {
 
   @Override
   public void start(String target, List<String> args) throws Exception {
-    // Launch the target process (Jolt owns its lifecycle)
     List<String> targetCmd = new ArrayList<>();
     targetCmd.add(target);
     if (args != null) targetCmd.addAll(args);
 
     targetProcess = new ProcessBuilder(targetCmd)
-        .directory(new java.io.File(workingDir))
+        .directory(new File(workingDir))
         .redirectErrorStream(true)
         .start();
 
     long pid = targetProcess.pid();
-
     Thread outputThread = new Thread(this::pumpTargetOutput, "gdb-target-output");
     outputThread.setDaemon(true);
     outputThread.start();
 
-    // Launch GDB and attach to the target PID
     launchGdb();
     attachToPid(pid);
+    status.set("running");
+  }
 
+  @Override
+  public void attach(int pid) throws Exception {
+    launchGdb();
+    attachToPid(pid);
+    status.set("running");
+  }
+
+  @Override
+  public void attachRemote(String host, int port) throws Exception {
+    launchGdb();
+    List<String> resp = sendCommand("-target-select remote " + host + ":" + port);
+    boolean connected = false;
+    for (String line : resp) {
+      if (line.contains("^error")) {
+        throw new RuntimeException(
+            "GDB remote attach failed for " + host + ":" + port + ": " + line);
+      }
+      if (line.contains("^done") || line.contains("connected")) {
+        connected = true;
+        break;
+      }
+    }
+    if (!connected) {
+      throw new RuntimeException(
+          "GDB remote attach to " + host + ":" + port + " did not confirm");
+    }
     status.set("running");
   }
 
@@ -91,18 +129,11 @@ public class GdbDebugger implements DebuggerBackend {
     } catch (IOException ignored) {}
   }
 
-  @Override
-  public void attach(int pid) throws Exception {
-    launchGdb();
-    attachToPid(pid);
-    status.set("running");
-  }
-
-  private void launchGdb() throws Exception {
+  protected void launchGdb() throws Exception {
     List<String> gdbCmd = List.of(gdbPath, "--interpreter=mi", "-q");
 
     process = new ProcessBuilder(gdbCmd)
-        .directory(new java.io.File(workingDir))
+        .directory(new File(workingDir))
         .redirectErrorStream(false)
         .start();
 
@@ -120,18 +151,16 @@ public class GdbDebugger implements DebuggerBackend {
     List<String> resp = sendCommand("-exec-attach " + pid);
     boolean attached = false;
     for (String line : resp) {
-      if (line.contains("^connected") || line.contains("^done")) {
+      if (line.contains("^error")) {
+        throw new RuntimeException("GDB failed to attach to PID " + pid + ": " + line);
+      }
+      if (line.contains("^done") || line.contains("^connected")) {
         attached = true;
         break;
       }
-      if (line.contains("(error)")) {
-        throw new RuntimeException(
-            "GDB failed to attach to PID " + pid + ": " + line);
-      }
     }
     if (!attached) {
-      throw new RuntimeException(
-          "GDB attach to PID " + pid + " did not confirm");
+      throw new RuntimeException("GDB attach to PID " + pid + " did not confirm");
     }
   }
 
@@ -144,7 +173,7 @@ public class GdbDebugger implements DebuggerBackend {
         handleMiLine(line);
       }
     } catch (IOException e) {
-      if (status.get().equals("running")) {
+      if ("running".equals(status.get())) {
         status.set("terminated");
         emit(DebugEvent.terminated(sessionId(), -1));
       }
@@ -152,59 +181,103 @@ public class GdbDebugger implements DebuggerBackend {
   }
 
   private void handleMiLine(String line) {
-    if (line.startsWith("*stopped")) {
-      GdbMiParser.StoppedInfo info = GdbMiParser.parseStoppedEvent(line);
+    Integer token = leadingToken(line);
+    String rest = token != null ? line.substring(token.toString().length()) : line;
+
+    if (rest.startsWith("^")) {
+      // Result record (^done / ^error) for a pending command.
+      if (token != null) deliver(token, line);
+      return;
+    }
+    if (rest.startsWith("*")) {
+      // Async record (*stopped / *running / *exit); may also be tokened.
+      if (token != null) deliver(token, line);
+      processAsyncEvent(rest);
+      return;
+    }
+    if (rest.startsWith("=")) {
+      handleConsoleLine(rest);
+      return;
+    }
+    // "&" log records and anything else are ignored.
+  }
+
+  private void processAsyncEvent(String record) {
+    if (record.startsWith("*stopped")) {
+      GdbMiParser.StoppedInfo info = GdbMiParser.parseStoppedEvent(record);
       if (info.file() != null) currentFile.set(info.file());
       if (info.line() > 0) currentLine.set(info.line());
-
       status.set("paused");
 
       if ("breakpoint-hit".equals(info.reason())) {
         emit(DebugEvent.breakpointHit(sessionId(), info.file(), info.line(), currentThread.get()));
-      } else if ("stop".equals(info.reason()) || "breakpoint".equals(info.reason())) {
+      } else if ("end-stepping-range".equals(info.reason()) || "breakpoint".equals(info.reason())) {
         emit(DebugEvent.stepComplete(sessionId(), info.file(), info.line(), currentThread.get()));
       } else {
         emit(DebugEvent.paused(sessionId()));
       }
-    } else if (line.startsWith("*running")) {
+    } else if (record.startsWith("*running")) {
       status.set("running");
-    } else if (line.startsWith("*exit")) {
+    } else if (record.startsWith("*exit")) {
       status.set("terminated");
       emit(DebugEvent.terminated(sessionId(), 0));
-    } else if (line.startsWith("$")) {
-      String text = line.substring(1).replace("\"", "");
-      emit(DebugEvent.output(sessionId(), text));
     }
+  }
+
+  private void handleConsoleLine(String record) {
+    String text = GdbMiParser.extractField(record, "text");
+    if (text != null) emit(DebugEvent.output(sessionId(), text));
+  }
+
+  /** Extract the leading MI token (digits before the first non-digit), or null. */
+  private static Integer leadingToken(String line) {
+    int i = 0;
+    while (i < line.length() && Character.isDigit(line.charAt(i))) i++;
+    if (i == 0 || i >= line.length()) return null;
+    try { return Integer.parseInt(line.substring(0, i)); } catch (Exception e) { return null; }
+  }
+
+  private void deliver(int token, String line) {
+    BlockingQueue<String> queue = pendingResponses.get(token);
+    if (queue != null) queue.offer(line);
   }
 
   // ─── MI command ───────────────────────────────────────────────
 
-  private List<String> sendCommand(String cmd) throws IOException, InterruptedException {
-    gdbIn.write(cmd + "\n");
-    gdbIn.flush();
+  /**
+   * Send a tokened MI command and collect result records until {@code (done)} or
+   * {@code (error)}. The reader thread routes records to this caller's queue.
+   */
+  protected List<String> sendCommand(String cmd) throws Exception {
+    int token = tokenCounter.incrementAndGet();
+    BlockingQueue<String> queue = new LinkedBlockingQueue<>();
+    pendingResponses.put(token, queue);
+    try {
+      gdbIn.write(token + "-" + cmd + "\n");
+      gdbIn.flush();
 
-    List<String> responses = new ArrayList<>();
-    String line;
-    while ((line = gdbOut.readLine()) != null) {
-      responses.add(line);
-      if (line.contains("(done)") || line.contains("(error)")) break;
+      List<String> responses = new ArrayList<>();
+      String line;
+      while ((line = queue.poll(5, TimeUnit.SECONDS)) != null) {
+        responses.add(line);
+        if (line.contains("(done)") || line.contains("(error)")) break;
+      }
+      return responses;
+    } finally {
+      pendingResponses.remove(token);
     }
-    return responses;
   }
 
   // ─── Breakpoints ──────────────────────────────────────────────
 
   @Override
   public boolean setBreakpoint(String filePath, int line) throws Exception {
-    String cmd = String.format("-break-insert %s:%d", filePath, line);
-    List<String> resp = sendCommand(cmd);
-
+    List<String> resp = sendCommand("-break-insert " + filePath + ":" + line);
     for (String r : resp) {
-      if (r.startsWith("^connected") || r.startsWith("^done")) {
+      if (r.contains("^done")) {
         String bpNum = GdbMiParser.extractField(r, "number");
         if (bpNum != null) {
-          String bpId = "bp-" + (++bpCounter);
-          breakpoints.put(bpId, bpNum);
+          breakpoints.put("bp-" + bpCounter.incrementAndGet(), bpNum);
           return true;
         }
       }
@@ -244,20 +317,46 @@ public class GdbDebugger implements DebuggerBackend {
     emit(DebugEvent.paused(sessionId()));
   }
 
-  // ─── Variables ────────────────────────────────────────────────
+  // ─── Variables / frames / evaluation ──────────────────────────
 
   @Override
   public List<VariableInfo> getVariables(int frameIndex) throws Exception {
-    sendCommand("-stack-select " + frameIndex);
+    sendCommand("-stack-select-frame " + frameIndex);
     List<String> resp = sendCommand("-stack-list-variables");
 
     List<VariableInfo> vars = new ArrayList<>();
     for (String line : resp) {
-      if (line.startsWith("^")) {
+      if (line.contains("variables=[")) {
         vars.addAll(GdbMiParser.parseVariableList(line, frameIndex));
       }
     }
     return vars;
+  }
+
+  @Override
+  public List<StackFrame> frames() throws Exception {
+    List<String> resp = sendCommand("-stack-list-frames");
+    List<StackFrame> frames = new ArrayList<>();
+    for (String line : resp) {
+      if (line.contains("stack=[")) {
+        frames.addAll(GdbMiParser.parseStackFrames(line));
+      }
+    }
+    return frames;
+  }
+
+  @Override
+  public String evaluate(String expr) throws Exception {
+    List<String> resp = sendCommand("-data-evaluate-expression " + expr);
+    StringBuilder sb = new StringBuilder();
+    for (String line : resp) {
+      String value = GdbMiParser.extractValue(line);
+      if (value != null) {
+        if (sb.length() > 0) sb.append('\n');
+        sb.append(value);
+      }
+    }
+    return sb.toString();
   }
 
   // ─── State queries ────────────────────────────────────────────
