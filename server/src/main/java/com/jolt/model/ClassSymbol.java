@@ -26,7 +26,7 @@ public class ClassSymbol {
   public final String fqn;            // "com.foo.Bar"
   public final String name;           // "Bar"
   public final SymbolKind kind;       // CLASS, INTERFACE, ENUM, RECORD
-  public final String filePath;       // relative path in repo
+  public String filePath;       // relative path in repo (normalized by the indexer)
   public int lineStart;
   public int lineEnd;
   public String superClass;          // FQN of parent or null

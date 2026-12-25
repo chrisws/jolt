@@ -73,24 +73,18 @@ export function columnFromPoint(lineContentEl, x, y) {
       range.collapse(true);
     }
   }
-  if (!range) return estimateColumn(lineContentEl, x);
-
-  const node = range.startContainer;
-  const offset = range.startOffset;
-  let col = 0;
-  if (node.nodeType === Node.TEXT_NODE) {
-    col = offset;
-    let prev = node.previousSibling;
-    while (prev) {
-      col += (prev.textContent || '').length;
-      prev = prev.previousSibling;
-    }
-  } else {
-    for (let i = 0; i < offset; i++) {
-      col += (node.childNodes[i].textContent || '').length;
-    }
+  if (!range || !lineContentEl.contains(range.startContainer)) {
+    return estimateColumn(lineContentEl, x);
   }
-  return col + 1;
+
+  // Count characters from the start of the line to the caret using a Range.
+  // This correctly handles nested highlight.js <span> wrappers; a manual
+  // previousSibling walk undercounts text in earlier sibling spans, which
+  // lands the column on leading whitespace and resolves to no symbol.
+  const pre = document.createRange();
+  pre.selectNodeContents(lineContentEl);
+  pre.setEnd(range.startContainer, range.startOffset);
+  return pre.toString().length + 1;
 }
 
 function estimateColumn(lineContentEl, x) {

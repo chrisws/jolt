@@ -71,6 +71,17 @@ public final class ServerBootstrap {
       + "style-src 'self' 'unsafe-inline'; connect-src 'self' ws://* wss://*; "
       + "img-src 'self' data:; font-src 'self'"));
 
+    // ─── Disable caching for static files (helps development) ─
+    boolean devMode = Boolean.parseBoolean(System.getProperty("jolt.dev.mode", "false"));
+    if (devMode) {
+      app.unsafe.routes.before("/static/*", ctx -> {
+        ctx.header("Cache-Control", "no-cache, no-store, must-revalidate");
+        ctx.header("Pragma", "no-cache");
+        ctx.header("Expires", "0");
+      });
+      log.info("Dev mode: caching disabled for static files");
+    }
+
     // ─── Response time tracking ──────────────────────────────
     app.unsafe.routes.before(ctx -> ctx.attribute("jolt.start", System.nanoTime()));
     app.unsafe.routes.after(ctx -> {

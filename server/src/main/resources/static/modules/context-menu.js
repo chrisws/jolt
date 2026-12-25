@@ -8,6 +8,7 @@ document.body.appendChild($menu);
 let activeTarget = null;
 let actionableItems = [];
 let activeIndex = -1;
+let menuShownAt = 0; // timestamp to prevent immediate dismissal
 
 /* ── Menu rendering ─────────────────────────────── */
 
@@ -56,7 +57,9 @@ function showMenu(x, y, items) {
   }
 
   $menu.style.display = 'block';
-  positionMenu(x, y);
+  menuShownAt = Date.now();
+  // Use requestAnimationFrame to ensure the menu is fully rendered before positioning
+  requestAnimationFrame(() => positionMenu(x, y));
 }
 
 function positionMenu(x, y) {
@@ -81,6 +84,8 @@ function setActiveIndex(idx) {
 }
 
 function hideMenu() {
+  // Prevent immediate dismissal (within 100ms of showing)
+  if (Date.now() - menuShownAt < 100) return;
   $menu.style.display = 'none';
   activeTarget = null;
   actionableItems = [];
@@ -222,14 +227,18 @@ export function initContextMenu() {
 
       let target = null;
       const lineEl = e.target.closest('.code-line');
+      
       if (lineEl) {
         const line = Number(lineEl.dataset.line);
         const lineContent = lineEl.querySelector('.line-content') || lineEl;
         const col = columnFromPoint(lineContent, e.clientX, e.clientY);
+        
         const tabs = await import('./tabs.js');
         const path = tabs.state.activeTab;
+        
         setCaret(path, line, col);
         target = await resolveAt(path, line, col);
+        console.log('[ctx-debug] path=%s line=%d col=%d target=%o', path, line, col, target);
       }
 
       const items = buildCodeMenuItems($viewer, target);
@@ -248,9 +257,14 @@ export function initContextMenu() {
   }
 
   // ── Global dismiss + arrow-key navigation ───
-  document.addEventListener('click', hideMenu);
+  document.addEventListener('click', (e) => {
+    // Don't hide if clicking on the menu itself
+    if (e.target.closest('.context-menu')) return;
+    hideMenu();
+  });
   document.addEventListener('contextmenu', (e) => {
-    if (!e.target.closest('.tree-item') && !e.target.closest('#code-viewer')) {
+    if (!e.target.closest('.tree-item') && !e.target.closest('#code-viewer') &&
+        !e.target.closest('.context-menu')) {
       hideMenu();
     }
   });

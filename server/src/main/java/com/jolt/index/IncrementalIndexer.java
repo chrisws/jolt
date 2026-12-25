@@ -121,6 +121,8 @@ public final class IncrementalIndexer {
 
     List<ClassSymbol> parsed = parser.parse(abs);
     for (ClassSymbol cs : parsed) {
+      // Keep symbol-table keys in the project-relative form the client uses.
+      cs.filePath = rel;
       symbols.addClass(cs);
       indexer.indexClass(cs);
     }

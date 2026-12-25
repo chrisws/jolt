@@ -141,7 +141,19 @@ public class JoltDesktop extends Application implements Callable<Integer> {
       StackPane root = new StackPane(webView);
       Scene scene = new Scene(root, 1280, 800);
       stage.setScene(scene);
-      stage.setTitle("Jolt Desktop");
+      stage.setTitle("Jolt");
+      
+      // Load app icon from favicon
+      try {
+        var iconUrl = getClass().getResource("/static/favicon.svg");
+        if (iconUrl != null) {
+          javafx.scene.image.Image icon = new javafx.scene.image.Image(iconUrl.toExternalForm());
+          stage.getIcons().add(icon);
+        }
+      } catch (Exception e) {
+        log.warn("Failed to load app icon: {}", e.getMessage());
+      }
+      
       stage.show();
 
       // Handle window close → exit JVM

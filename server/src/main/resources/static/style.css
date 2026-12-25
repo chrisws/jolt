@@ -1587,6 +1587,8 @@ kbd {
   border-radius: var(--radius);
   box-shadow: 0 4px 16px rgba(0,0,0,0.4);
   min-width: 220px;
+  max-height: calc(100vh - 20px);
+  overflow-y: auto;
   padding: var(--sp-1) 0;
 }
 

@@ -76,13 +76,16 @@ public final class IndexingService {
 
     for (int i = 0; i < javaFiles.size(); i++) {
       Path file = javaFiles.get(i);
+      String relPath = homeDir.relativize(file).toString();
       List<ClassSymbol> symbols = parser.parse(file);
       for (ClassSymbol cs : symbols) {
+        // Store the project-relative path so symbol-table lookups match the
+        // relative paths the client sends (and the search endpoint returns).
+        cs.filePath = relPath;
         allSymbols.add(cs);
         indexer.indexClass(cs);
       }
 
-      String relPath = homeDir.relativize(file).toString();
       try {
         indexer.indexFile(relPath, Files.readString(file));
       } catch (Exception e) {
@@ -121,8 +124,10 @@ public final class IndexingService {
     int edgeCount = 0;
 
     for (Path file : cppFiles) {
+      String relPath = homeDir.relativize(file).toString();
       List<ClassSymbol> symbols = cppParser.parse(file);
       for (ClassSymbol cs : symbols) {
+        cs.filePath = relPath;
         allSymbols.add(cs);
         indexer.indexClass(cs);
         count++;
@@ -135,7 +140,6 @@ public final class IndexingService {
         edgeCount++;
       }
 
-      String relPath = homeDir.relativize(file).toString();
       try {
         indexer.indexFile(relPath, Files.readString(file));
       } catch (Exception e) {
@@ -157,13 +161,14 @@ public final class IndexingService {
     List<ClassSymbol> allSymbols = new ArrayList<>();
 
     for (Path file : jsFiles) {
+      String relPath = homeDir.relativize(file).toString();
       List<ClassSymbol> symbols = parser.parse(file);
       for (ClassSymbol cs : symbols) {
+        cs.filePath = relPath;
         allSymbols.add(cs);
         indexer.indexClass(cs);
       }
 
-      String relPath = homeDir.relativize(file).toString();
       try {
         indexer.indexFile(relPath, Files.readString(file));
       } catch (Exception e) {
