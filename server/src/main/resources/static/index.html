@@ -137,6 +137,18 @@
 
     </main>
 
+    <!-- Inspector divider -->
+    <div class="divider" id="inspector-divider"></div>
+
+    <!-- Inspector panel (navigation results) -->
+    <aside class="inspector-panel" id="inspector-panel" aria-label="Inspector" aria-hidden="true" inert>
+      <div class="panel-header">
+        <h2 id="inspector-title">Inspector</h2>
+        <button id="inspector-close" aria-label="Close inspector">&times;</button>
+      </div>
+      <div id="inspector-body"></div>
+    </aside>
+
   </div>
 
   <!-- Search results panel (slides in from right) -->
@@ -239,14 +251,7 @@
     <div class="settings-saved-msg" id="settings-saved-msg"></div>
   </aside>
 
-  <!-- Inspector panel (navigation results: definition, references, hierarchy, call graph) -->
-  <aside class="inspector-panel" id="inspector-panel" aria-label="Inspector" aria-hidden="true" inert>
-    <div class="panel-header">
-      <h2 id="inspector-title">Inspector</h2>
-      <button id="inspector-close" aria-label="Close inspector">&times;</button>
-    </div>
-    <div id="inspector-body"></div>
-  </aside>
+
 
   <!-- Diff popup panel (overlay) -->
   <aside class="diff-panel" id="diff-panel" aria-label="Working tree diff" aria-hidden="true" inert>

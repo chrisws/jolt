@@ -1,4 +1,4 @@
-import { openPanelWithFocus, closePanelWithFocus } from './focus-manager.js';
+import { setFocusReturn, restoreFocus } from './focus-manager.js';
 
 const $panel  = document.getElementById('inspector-panel');
 const $header = document.getElementById('inspector-title');
@@ -9,10 +9,21 @@ function esc(s) { const d = document.createElement('div'); d.textContent = s; re
 export function openInspector(title) {
   $header.textContent = title;
   $body.innerHTML = '<div class="loading">Loading…</div>';
-  openPanelWithFocus($panel, null);
+  $panel.removeAttribute('inert');
+  $panel.setAttribute('aria-hidden', 'false');
+  $panel.classList.add('open');
+  document.documentElement.style.setProperty('--inspector-width', '420px');
+  const firstFocusable = $panel.querySelector('input, select, textarea, button, [tabindex]:not([tabindex="-1"])');
+  if (firstFocusable) firstFocusable.focus();
 }
 
-export function closeInspector() { closePanelWithFocus($panel); }
+export function closeInspector() {
+  $panel.classList.remove('open');
+  $panel.setAttribute('aria-hidden', 'true');
+  $panel.setAttribute('inert', '');
+  document.documentElement.style.setProperty('--inspector-width', '0px');
+  restoreFocus();
+}
 
 /* ── Go-to-Definition ─────────────────────────── */
 

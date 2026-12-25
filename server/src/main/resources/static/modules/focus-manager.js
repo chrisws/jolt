@@ -61,6 +61,10 @@ export function closeTopmost() {
       panel.classList.remove('open');
       panel.setAttribute('aria-hidden', 'true');
       panel.setAttribute('inert', '');
+      // Special handling for inspector panel - reset grid width
+      if (panel.id === 'inspector-panel') {
+        document.documentElement.style.setProperty('--inspector-width', '0px');
+      }
       restoreFocus();
       return true;
     }
@@ -83,7 +87,7 @@ export function closeTopmost() {
   return false;
 }
 
-function restoreFocus() {
+export function restoreFocus() {
   if (_focusReturnTarget && _focusReturnTarget.isConnected) {
     _focusReturnTarget.focus();
   } else {

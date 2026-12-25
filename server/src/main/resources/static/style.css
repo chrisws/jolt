@@ -72,10 +72,10 @@ html, body {
 .app {
   display: grid;
   grid-template-rows: auto 1fr;
-grid-template-columns: var(--sidebar-width, 260px) 5px 1fr;
+  grid-template-columns: var(--sidebar-width, 260px) 5px 1fr var(--inspector-divider-width, 5px) var(--inspector-width, 0px);
   grid-template-areas:
-    "topbar topbar topbar"
-    "sidebar divider main";
+    "topbar topbar topbar topbar topbar"
+    "sidebar divider main inspector-divider inspector";
   height: 100vh;
 }
 
@@ -860,18 +860,16 @@ kbd {
 
 /* ── Inspector panel (navigation results) ─────── */
 .inspector-panel {
-  position: fixed;
-  top: 0; right: 0; bottom: 0;
-  width: 420px;
+  grid-area: inspector;
   background: var(--surface);
   border-left: 1px solid var(--border);
-  transform: translateX(100%);
-  transition: transform 0.2s ease;
-  z-index: 100;
   overflow-y: auto;
+  display: none;
 }
 
-.inspector-panel.open { transform: translateX(0); }
+.inspector-panel.open {
+  display: block;
+}
 
 .inspector-panel .panel-header {
   display: flex;
@@ -1637,6 +1635,15 @@ body.nav-mode .code-line:hover .line-content { text-decoration: underline; }
 }
 .divider:hover, .divider.dragging { background: var(--accent); }
 
+#inspector-divider {
+  grid-area: inspector-divider;
+  cursor: col-resize;
+  background: var(--border);
+  transition: background 0.15s ease;
+}
+
+#inspector-divider:hover, #inspector-divider.dragging { background: var(--accent); }
+
 body.resizing { cursor: col-resize; user-select: none; }
 
 /* ── Markdown Rendered View ─────────────────────── */
@@ -1834,6 +1841,7 @@ button, a, input, select, .section-label, .gc-commit-item, .tab {
 
   .sidebar-container { display: none; }
   .divider { display: none; }
+  #inspector-divider { display: none; }
 
   .topbar { flex-wrap: wrap; padding: var(--sp-2); }
   .search-box { flex: 1 1 100%; order: 10; margin-top: var(--sp-2); }
@@ -1844,7 +1852,8 @@ button, a, input, select, .section-label, .gc-commit-item, .tab {
   .code-viewer { font-size: var(--fs-base); }
 
   /* Panels go full-width on mobile */
-  .search-panel, .settings-panel, .inspector-panel { width: 100%; right: 0; }
+  .search-panel, .settings-panel { width: 100%; right: 0; }
+  .inspector-panel { grid-column: 1 / -1; width: 100%; }
   .diff-panel { width: 100%; height: 100%; top: 0; left: 0; transform: none; border-radius: 0; }
   .diff-panel.open { transform: none; }
 }
