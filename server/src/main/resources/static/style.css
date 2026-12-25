@@ -350,6 +350,61 @@ html, body {
 .breadcrumb .sep { cursor: default; opacity: 0.5; }
 .breadcrumb:empty { display: none; }
 
+/* ── In-file search (Ctrl+F) ────────────────── */
+.file-search-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 2px var(--sp-2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.file-search-bar input {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--font-code);
+  font-size: var(--fs-small);
+  padding: 3px 8px;
+  width: 220px;
+  outline: none;
+}
+
+.file-search-bar input:focus { border-color: var(--accent); }
+
+.file-search-count {
+  font-size: var(--fs-small);
+  color: var(--text-muted);
+  min-width: 56px;
+  text-align: center;
+  font-family: var(--font-code);
+  white-space: nowrap;
+}
+
+.fs-btn {
+  background: none;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: var(--radius);
+  font-size: var(--fs-small);
+  line-height: 1;
+}
+.fs-btn:hover { color: var(--text); background: var(--surface-2); }
+
+.fs-hit {
+  background: rgba(255, 214, 0, 0.28);
+  border-radius: 2px;
+}
+.fs-hit-active {
+  background: rgba(255, 152, 0, 0.6);
+  outline: 1px solid #ff9800;
+}
+
 /* ── Code viewer ───────────────────────────── */
 .code-viewer {
   overflow: auto;
@@ -864,7 +919,9 @@ kbd {
   background: var(--surface);
   border-left: 1px solid var(--border);
   overflow-y: auto;
+  overflow-x: hidden;
   display: none;
+  min-width: 0;
 }
 
 .inspector-panel.open {
@@ -887,7 +944,11 @@ kbd {
   font-size: var(--fs-large); cursor: pointer; padding: 0 var(--sp-1);
 }
 
-#inspector-body { padding: var(--sp-2) var(--sp-3); }
+#inspector-body { 
+  padding: var(--sp-2) var(--sp-3);
+  overflow-x: hidden;
+  max-width: 100%;
+}
 
 /* ── Diff popup panel ─────────────────────────── */
 .diff-panel {
@@ -1048,9 +1109,22 @@ kbd {
 .ch-node-caller .ch-node-icon { color: #7ec87e; }
 .ch-node-callee .ch-node-icon { color: #79b8ff; }
 
-.ch-node-name { font-family: var(--font-code); flex-shrink: 0; }
+.ch-node-name { 
+  font-family: var(--font-code); 
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
 
-.ch-node-receiver { font-family: var(--font-code); font-size: 11px; }
+.ch-node-receiver { 
+  font-family: var(--font-code); 
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
 
 .ch-link {
   margin-left: auto;
@@ -1059,6 +1133,7 @@ kbd {
   color: var(--accent);
   text-decoration: none;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .ch-link:hover { text-decoration: underline; color: var(--accent-hover); }
@@ -1080,7 +1155,12 @@ kbd {
 
 .ch-expand-btn:hover { background: var(--surface-3); color: var(--text); }
 
-.ch-children { display: none; margin-left: 28px; }
+.ch-children { 
+  display: none; 
+  margin-left: 16px;
+  max-width: calc(100% - 16px);
+  overflow: hidden;
+}
 
 .ch-node[data-expanded="true"] > .ch-children { display: block; }
 
@@ -1946,3 +2026,124 @@ h1.logo a { text-decoration: none; color: inherit; }
   font-size: var(--fs-base);
 }
 
+
+/* ── Debug UI ─────────────────────────────────────────── */
+.debug-toolbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 8px;
+}
+.debug-toolbar button {
+  font-size: 12px;
+  line-height: 1;
+  padding: 3px 7px;
+  border: 1px solid var(--border, #333);
+  border-radius: 4px;
+  background: var(--bg-elevated, #1e1e1e);
+  color: var(--text, #ccc);
+  cursor: pointer;
+}
+.debug-toolbar button:hover:not(:disabled) { background: var(--bg-hover, #2a2a2a); }
+.debug-toolbar button:disabled { opacity: 0.4; cursor: default; }
+.debug-toolbar button.debug-active { background: #2d4a2d; border-color: #4a7a4a; }
+.debug-status {
+  font-size: 11px;
+  color: var(--text-muted, #888);
+  margin-left: 4px;
+  white-space: nowrap;
+}
+.debug-status.debug-running { color: #4a9eff; }
+.debug-status.debug-paused { color: #e6a800; }
+
+/* Breakpoint gutter marker */
+.bp-marker {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #e05252;
+  margin-right: 4px;
+  cursor: pointer;
+  vertical-align: middle;
+}
+.code-line.bp-hit { background: rgba(230, 168, 0, 0.18); }
+
+/* Debug panel (variables / stack / evaluate) */
+.debug-panel {
+  position: fixed;
+  top: 0;
+  right: 0;
+  width: 320px;
+  max-width: 90vw;
+  height: 100vh;
+  overflow-y: auto;
+  background: var(--bg-elevated, #1a1a1a);
+  border-left: 1px solid var(--border, #333);
+  z-index: 1000;
+  padding: 0 0 16px 0;
+  transform: translateX(100%);
+  transition: transform 0.2s ease;
+}
+.debug-panel.open { transform: translateX(0); }
+.debug-panel .panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border, #333);
+  position: sticky;
+  top: 0;
+  background: var(--bg-elevated, #1a1a1a);
+}
+.debug-panel .panel-header h2 { font-size: 14px; margin: 0; }
+.debug-section { padding: 8px 12px; }
+.debug-section h3 {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  color: var(--text-muted, #888);
+  margin: 8px 0 4px 0;
+}
+.debug-var-row, .debug-frame-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  padding: 2px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+}
+.debug-var-name { color: var(--text, #ccc); font-weight: 600; }
+.debug-var-type { color: var(--text-muted, #888); font-size: 11px; }
+.debug-var-value { color: #4a9eff; font-family: monospace; text-align: right; word-break: break-all; }
+.debug-frame-row { cursor: pointer; }
+.debug-frame-row:hover { background: rgba(255, 255, 255, 0.05); }
+.debug-frame-loc { color: var(--text-muted, #888); font-size: 11px; }
+.debug-empty { color: var(--text-muted, #777); font-size: 12px; font-style: italic; }
+.debug-eval-row { display: flex; gap: 6px; margin-top: 4px; }
+.debug-eval-row input {
+  flex: 1;
+  font-size: 12px;
+  padding: 4px 6px;
+  border: 1px solid var(--border, #333);
+  border-radius: 4px;
+  background: var(--bg, #141414);
+  color: var(--text, #ccc);
+}
+.debug-eval-row button {
+  font-size: 12px;
+  padding: 4px 10px;
+  border: 1px solid var(--border, #333);
+  border-radius: 4px;
+  background: var(--bg-elevated, #1e1e1e);
+  color: var(--text, #ccc);
+  cursor: pointer;
+}
+.debug-eval-result {
+  font-family: monospace;
+  font-size: 12px;
+  color: #4a9eff;
+  margin-top: 6px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

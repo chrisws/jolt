@@ -58,6 +58,17 @@ public final class EmacsKeybindings {
         KeybindingsService.binding("C-p", "prev_result")
     ));
 
+    b.put("debug", List.of(
+        KeybindingsService.binding("C-c b", "debug_toggle_breakpoint"),
+        KeybindingsService.binding("C-c n", "debug_step_over"),
+        KeybindingsService.binding("C-c i", "debug_step_into"),
+        KeybindingsService.binding("C-c o", "debug_step_out"),
+        KeybindingsService.binding("C-c r", "debug_resume"),
+        KeybindingsService.binding("C-c p", "debug_pause"),
+        KeybindingsService.binding("C-c g", "debug_run"),
+        KeybindingsService.binding("C-c k", "debug_stop")
+    ));
+
     return b;
   }
 }

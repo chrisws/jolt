@@ -54,30 +54,44 @@ public class DebugManager {
 
   /** Create a new debug session. If pid > 0, attach to that process; otherwise launch target. */
   public DebugSession startSession(String language, String target, List<String> args, int pid) throws Exception {
-    String id = UUID.randomUUID().toString();
+    return startSession(language, target, args, pid, null, -1);
+  }
 
-    DebuggerBackend backend;
-    if ("java".equalsIgnoreCase(language)) {
-      int port = portCounter.getAndIncrement();
-      String jdbPath = resolveSetting("debug.jdb.path", "jdb");
-      backend = new JdbDebugger(port, homeDir.toString(), jdbPath);
-    } else if ("cpp".equalsIgnoreCase(language) || "c".equalsIgnoreCase(language)) {
-      String gdbPath = resolveSetting("debug.gdb.path", "gdb");
-      backend = new GdbDebugger(gdbPath, homeDir.toString());
-    } else {
-      throw new IllegalArgumentException("Unsupported language: " + language);
-    }
+  /**
+   * Create a new debug session. Resolution order:
+   * remote attach (host+port) &gt; pid attach &gt; launch target.
+   */
+  public DebugSession startSession(String language, String target, List<String> args, int pid,
+                                   String host, int port) throws Exception {
+    String id = UUID.randomUUID().toString();
+    DebuggerBackend backend = createBackend(language);
 
     DebugSession session = new DebugSession(id, language.toLowerCase(), backend);
     sessions.put(id, session);
 
-    if (pid > 0) {
+    if (host != null && !host.isBlank() && port > 0) {
+      backend.attachRemote(host, port);
+    } else if (pid > 0) {
       backend.attach(pid);
     } else {
       session.start(target, args);
     }
 
     return session;
+  }
+
+  /** Build the backend for a language, reading tool paths from settings. */
+  private DebuggerBackend createBackend(String language) {
+    if ("java".equalsIgnoreCase(language)) {
+      int port = portCounter.getAndIncrement();
+      String jdbPath = resolveSetting("debug.jdb.path", "jdb");
+      return new JdbDebugger(port, homeDir.toString(), jdbPath);
+    }
+    if ("cpp".equalsIgnoreCase(language) || "c".equalsIgnoreCase(language)) {
+      String gdbPath = resolveSetting("debug.gdb.path", "gdb");
+      return new GdbDebugger(gdbPath, homeDir.toString());
+    }
+    throw new IllegalArgumentException("Unsupported language: " + language);
   }
 
   /** Look up a session by id. Returns null if not found. */

@@ -104,6 +104,17 @@ public final class VimKeybindings {
         // Documented here for reference; frontend handles parsing
     ));
 
+    b.put("debug", List.of(
+        KeybindingsService.binding("[b b]", "debug_toggle_breakpoint"),
+        KeybindingsService.binding("[b n]", "debug_step_over"),
+        KeybindingsService.binding("[b i]", "debug_step_into"),
+        KeybindingsService.binding("[b o]", "debug_step_out"),
+        KeybindingsService.binding("[b r]", "debug_resume"),
+        KeybindingsService.binding("[b p]", "debug_pause"),
+        KeybindingsService.binding("[b g]", "debug_run"),
+        KeybindingsService.binding("[b k]", "debug_stop")
+    ));
+
     return b;
   }
 }

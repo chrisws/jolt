@@ -49,6 +49,13 @@ export function closeTopmost() {
     return true;
   }
 
+  // 1b. In-file search bar (Ctrl+F) — close before panels
+  const $fsBar = document.getElementById('file-search-bar');
+  if ($fsBar && $fsBar.style.display !== 'none') {
+    import('./file-search.js').then(m => m.closeFileSearch());
+    return true;
+  }
+
   // 2. Panels (search, settings, inspector) — close the last opened one
   const panels = [
     document.getElementById('inspector-panel'),

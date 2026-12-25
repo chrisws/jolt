@@ -1163,17 +1163,26 @@ public class ApiRoutes {
       Map<String, Object> body = ctx.bodyAsClass(Map.class);
       String language = body.getOrDefault("language", "java").toString();
       String target = body.getOrDefault("target", "").toString();
+      String mode = body.getOrDefault("mode", "launch").toString();
+      String host = body.getOrDefault("host", "").toString();
+      int port = body.get("port") instanceof Number n ? n.intValue() : -1;
       int pid = body.get("pid") instanceof Number n ? n.intValue() : -1;
       @SuppressWarnings("unchecked")
       List<String> args = (List<String>) body.getOrDefault("args", List.of());
 
-      if (pid <= 0 && target.isBlank()) {
-        ctx.status(400).json(Map.of("error", "Missing 'target' (or 'pid' for attach mode)"));
+      boolean attachMode = "attach".equalsIgnoreCase(mode);
+      if (attachMode) {
+        if (host.isBlank() || port <= 0) {
+          ctx.status(400).json(Map.of("error", "Missing 'host'/'port' for attach mode"));
+          return;
+        }
+      } else if (pid <= 0 && target.isBlank()) {
+        ctx.status(400).json(Map.of("error", "Missing 'target' (or 'pid'/'host'+'port' for attach mode)"));
         return;
       }
 
       try {
-        DebugSession session = debugMgr.startSession(language, target, args, pid);
+        DebugSession session = debugMgr.startSession(language, target, args, pid, host, port);
         ctx.json(session.stateMap());
       } catch (Exception e) {
         log.error("Debug start failed: {}", e.getMessage(), e);
@@ -1199,6 +1208,24 @@ public class ApiRoutes {
       try {
         boolean ok = session.setBreakpoint(filePath, line);
         ctx.json(Map.of("ok", ok, "breakpoints", session.breakpoints()));
+      } catch (Exception e) {
+        ApiError.internal(ctx, e);
+      }
+    });
+
+    routes.post("/api/debug/breakpoint/remove", ctx -> {
+      if (debugMgr == null) { ApiError.unavailable(ctx, "Debug"); return; }
+
+      Map<String, Object> body = ctx.bodyAsClass(Map.class);
+      String sessionId = body.getOrDefault("sessionId", "").toString();
+      String bpId = body.getOrDefault("id", "").toString();
+
+      DebugSession session = debugMgr.getSession(sessionId);
+      if (session == null) { ctx.status(404).json(Map.of("error", "Session not found")); return; }
+
+      try {
+        session.removeBreakpoint(bpId);
+        ctx.json(Map.of("ok", true, "breakpoints", session.breakpoints()));
       } catch (Exception e) {
         ApiError.internal(ctx, e);
       }
@@ -1272,6 +1299,35 @@ public class ApiRoutes {
 
       try {
         ctx.json(session.getVariables(frame));
+      } catch (Exception e) {
+        ApiError.internal(ctx, e);
+      }
+    });
+
+    routes.get("/api/debug/frames", ctx -> {
+      if (debugMgr == null) { ApiError.unavailable(ctx, "Debug"); return; }
+
+      String sessionId = ctx.queryParam("sessionId");
+      DebugSession session = debugMgr.getSession(sessionId);
+      if (session == null) { ctx.status(404).json(Map.of("error", "Session not found")); return; }
+
+      try {
+        ctx.json(session.frames());
+      } catch (Exception e) {
+        ApiError.internal(ctx, e);
+      }
+    });
+
+    routes.get("/api/debug/evaluate", ctx -> {
+      if (debugMgr == null) { ApiError.unavailable(ctx, "Debug"); return; }
+
+      String sessionId = ctx.queryParam("sessionId");
+      String expr = ctx.queryParam("expr");
+      DebugSession session = debugMgr.getSession(sessionId);
+      if (session == null) { ctx.status(404).json(Map.of("error", "Session not found")); return; }
+
+      try {
+        ctx.json(Map.of("expr", expr == null ? "" : expr, "result", session.evaluate(expr)));
       } catch (Exception e) {
         ApiError.internal(ctx, e);
       }

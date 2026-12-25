@@ -15,6 +15,8 @@ import { initDivider } from './modules/divider.js';
 import { initContextMenu } from './modules/context-menu.js';
 import { initSidebar } from './modules/sidebar.js';
 import { initDiffPanel } from './modules/diff-panel.js';
+import { initFileSearch } from './modules/file-search.js';
+import { initDebug } from './modules/debug.js';
 
 // ── Auth gate ──────────────────────────────────────────────
 async function checkAuth() {
@@ -87,6 +89,8 @@ initDivider();
 initContextMenu();
 initNavHistory();
 initDiffPanel();
+initFileSearch();
+initDebug();
 
 // Restore tabs from previous session (only if router didn't open one via URL hash)
 import('./modules/tabs.js').then(m => {
@@ -160,6 +164,8 @@ function showIndexProgress(current, total, percent) {
           debouncedTreeRefresh();
         } else if (data.type === 'index_progress') {
           showIndexProgress(data.current, data.total, data.percent);
+        } else if (data.type === 'debug_event') {
+          import('./modules/debug.js').then(m => m.handleDebugEvent(data));
         } else if (data.type === 'ping') {
           // Respond to server heartbeat.
           ws.send(JSON.stringify({ type: 'pong' }));

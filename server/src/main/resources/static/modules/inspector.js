@@ -643,7 +643,8 @@ export async function showSuperMethod(symbol, methodName) {
 function wireInspectorLinks() {
   $body.querySelectorAll('[data-path]').forEach(el => {
     el.addEventListener('click', () => {
-      import('./tabs.js').then(m => m.openTab(el.dataset.path));
+      const line = parseInt(el.dataset.line, 10) || 0;
+      import('./file-viewer.js').then(m => m.openAtLine(el.dataset.path, line));
       closeInspector();
     });
   });

@@ -35,6 +35,11 @@ public interface DebuggerBackend extends AutoCloseable {
     throw new UnsupportedOperationException("Attach not supported by this backend");
   }
 
+  /** Attach to a remote target listening on a JDWP/GDB socket at host:port. */
+  default void attachRemote(String host, int port) throws Exception {
+    throw new UnsupportedOperationException("Remote attach not supported by this backend");
+  }
+
   /** Set or toggle a breakpoint at the given file/line. Returns true if set. */
   boolean setBreakpoint(String filePath, int line) throws Exception;
 
@@ -58,6 +63,16 @@ public interface DebuggerBackend extends AutoCloseable {
 
   /** Get local variables at the given stack frame index (0 = top). */
   List<VariableInfo> getVariables(int frameIndex) throws Exception;
+
+  /** List the current call stack (0 = top frame). */
+  default List<StackFrame> frames() throws Exception {
+    throw new UnsupportedOperationException("Stack frames not supported by this backend");
+  }
+
+  /** Evaluate an expression in the current context and return its value. */
+  default String evaluate(String expr) throws Exception {
+    throw new UnsupportedOperationException("Expression evaluation not supported by this backend");
+  }
 
   /** Current status: "running", "paused", "terminated". */
   String status();

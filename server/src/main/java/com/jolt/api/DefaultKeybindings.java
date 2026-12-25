@@ -30,6 +30,7 @@ public final class DefaultKeybindings {
 
     b.put("global", List.of(
         KeybindingsService.binding("Ctrl+Shift+F", "focus_search"),
+        KeybindingsService.binding("Ctrl+F", "find_in_file"),
         KeybindingsService.binding("Ctrl+P", "quick_file_open"),
         KeybindingsService.binding("Ctrl+E", "open_recent"),
         KeybindingsService.binding("Ctrl+T", "quick_type_open"),
@@ -69,6 +70,17 @@ public final class DefaultKeybindings {
         // File-specific parsers (use active tab)
         KeybindingsService.binding("Ctrl+Shift+J", "parse_jsp"),
         KeybindingsService.binding("Ctrl+Shift+S", "parse_spring")
+    ));
+
+    b.put("debug", List.of(
+        KeybindingsService.binding("Ctrl+F8", "debug_toggle_breakpoint"),
+        KeybindingsService.binding("F8", "debug_step_over"),
+        KeybindingsService.binding("F7", "debug_step_into"),
+        KeybindingsService.binding("Shift+F8", "debug_step_out"),
+        KeybindingsService.binding("F9", "debug_resume"),
+        KeybindingsService.binding("Ctrl+F9", "debug_pause"),
+        KeybindingsService.binding("Shift+F10", "debug_run"),
+        KeybindingsService.binding("Shift+F9", "debug_stop")
     ));
 
     return b;

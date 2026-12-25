@@ -24,6 +24,12 @@ export function parseBinding(str) {
       continue;
     }
 
+    // Function key like F8 / F12 — single token (browser e.key is "F8")
+    if (/^F\d+$/i.test(part)) {
+      tokens.push({ key: part.toLowerCase() });
+      continue;
+    }
+
     // Handle modifier+key like C-x, M-f, Alt+f (single-char key only)
     const modMatch = part.match(/^(Ctrl|C|M|Alt)\+?(-|\+)?([a-z0-9])$/i);
     if (modMatch) {
@@ -180,6 +186,9 @@ export async function initKeybindings() {
 
   registerAction('quick_file_open', () => { if (window._openQuickOpen) window._openQuickOpen(); });
 
+  // In-file search (Ctrl+F)
+  registerAction('find_in_file', () => import('./file-search.js').then(m => m.openFileSearch()));
+
   // Go to Line (Ctrl+G)
   registerAction('go_to_line', () => {
     const line = prompt('Go to line:');
@@ -223,6 +232,16 @@ export async function initKeybindings() {
       window._joltAddBookmark(p, parseInt(currentLine, 10));
     });
   });
+
+  // Debug actions — delegate to debug.js (no-op when no session is active)
+  registerAction('debug_step_over', () => import('./debug.js').then(m => m.stepOver()));
+  registerAction('debug_step_into', () => import('./debug.js').then(m => m.stepInto()));
+  registerAction('debug_step_out', () => import('./debug.js').then(m => m.stepOut()));
+  registerAction('debug_resume', () => import('./debug.js').then(m => m.resume()));
+  registerAction('debug_pause', () => import('./debug.js').then(m => m.pause()));
+  registerAction('debug_stop', () => import('./debug.js').then(m => m.stop()));
+  registerAction('debug_run', () => import('./debug.js').then(m => m.run()));
+  registerAction('debug_toggle_breakpoint', () => import('./debug.js').then(m => m.toggleBreakpoint()));
 
   document.addEventListener('keydown', e => {
     const tag = e.target.tagName;

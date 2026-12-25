@@ -76,6 +76,13 @@
       <!-- Breadcrumb + Blame + Copy Link -->
       <div class="breadcrumb-bar">
         <div class="breadcrumb" id="breadcrumb"></div>
+        <div class="file-search-bar" id="file-search-bar" style="display:none" role="search">
+          <input type="text" id="file-search-input" placeholder="Find in file…" autocomplete="off" spellcheck="false" aria-label="Find in file">
+          <span class="file-search-count" id="file-search-count" aria-live="polite"></span>
+          <button class="fs-btn" id="file-search-prev" title="Previous match (Shift+Enter)" aria-label="Previous match">&#x25B2;</button>
+          <button class="fs-btn" id="file-search-next" title="Next match (Enter)" aria-label="Next match">&#x25BC;</button>
+          <button class="fs-btn" id="file-search-close" title="Close (Esc)" aria-label="Close search">&times;</button>
+        </div>
         <button class="blame-toggle" id="blame-toggle" title="Toggle git blame" aria-label="Toggle git blame">Blame</button>
         <button class="blame-toggle" id="diff-btn" title="View working tree diff" aria-label="View working tree diff" style="display:none">&#x00B1; Diff</button>
         <button class="blame-toggle" id="copy-link-btn" title="Copy shareable link" aria-label="Copy shareable link">&#x1F517; Link</button>

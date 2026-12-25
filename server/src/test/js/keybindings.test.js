@@ -36,6 +36,14 @@ test('parseBinding: bracket sequence [d]', () => {
   assert.deepStrictEqual(parseBinding('[d]'), [{ key: '[' }, { key: 'd' }, { key: ']' }]);
 });
 
+test('parseBinding: function key F8', () => {
+  assert.deepStrictEqual(parseBinding('F8'), [{ key: 'f8' }]);
+});
+
+test('parseBinding: function key F12', () => {
+  assert.deepStrictEqual(parseBinding('F12'), [{ key: 'f12' }]);
+});
+
 test('parseBinding: mixed modifier and sequence (C-x gg)', () => {
   assert.deepStrictEqual(parseBinding('C-x gg'), [
     { mod: 'ctrl', key: 'x' },

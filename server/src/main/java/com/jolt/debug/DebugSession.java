@@ -83,7 +83,10 @@ public class DebugSession {
     return ok;
   }
 
-  public void removeBreakpoint(String bpId) throws Exception { backend.removeBreakpoint(bpId); }
+  public void removeBreakpoint(String bpId) throws Exception {
+    backend.removeBreakpoint(bpId);
+    breakpoints.removeIf(bp -> bp.id().equals(bpId));
+  }
 
   public void stepOver() throws Exception { backend.stepOver(); }
 
@@ -96,6 +99,10 @@ public class DebugSession {
   public void pause() throws Exception { backend.pause(); }
 
   public List<VariableInfo> getVariables(int frameIndex) throws Exception { return backend.getVariables(frameIndex); }
+
+  public List<StackFrame> frames() throws Exception { return backend.frames(); }
+
+  public String evaluate(String expr) throws Exception { return backend.evaluate(expr); }
 
   // ─── State ────────────────────────────────────────────────────
 

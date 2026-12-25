@@ -1,6 +1,9 @@
 /* State */
 export const state = { tabs: [], activeTab: null };
 
+/* Scroll position preservation */
+const scrollPositions = new Map();
+
 /* Sentinel ID for the singleton GIT tab */
 export const GIT_TAB_ID = '__git_tab__';
 
@@ -106,6 +109,15 @@ export function openTab(path) {
 }
 
 export function activateTab(id) {
+  // Save scroll position of current tab before switching
+  const oldTab = state.activeTab;
+  if (oldTab && oldTab !== id) {
+    const $viewer = document.getElementById('code-viewer');
+    if ($viewer) {
+      scrollPositions.set(oldTab, $viewer.scrollTop);
+    }
+  }
+  
   state.activeTab = id;
   renderTabs();
   // Show/hide breadcrumb bar based on tab type
@@ -129,7 +141,17 @@ export function activateTab(id) {
     history.pushState({ file: id }, '', newHash);
   }
   saveSession();
-  import('./file-viewer.js').then(m => m.loadFile(id));
+  import('./file-viewer.js').then(m => {
+    m.loadFile(id);
+    // Restore scroll position if we have one saved
+    const savedScroll = scrollPositions.get(id);
+    if (savedScroll !== undefined) {
+      setTimeout(() => {
+        const $viewer = document.getElementById('code-viewer');
+        if ($viewer) $viewer.scrollTop = savedScroll;
+      }, 50);
+    }
+  });
 }
 
 export function closeTab(id) {
