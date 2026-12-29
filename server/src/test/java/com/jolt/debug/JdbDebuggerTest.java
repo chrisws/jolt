@@ -68,6 +68,34 @@ class JdbDebuggerTest {
     assertFalse(jdb.commands.stream().anyMatch(c -> c.startsWith("stop at")));
   }
 
+  // ─── Breakpoint response matching ─────────────────────────────
+
+  @Test void setBreakpointMatchesSuccessResponse() throws Exception {
+    var jdb = new ResponseJdb(List.of("Breakpoint set at Foo.java:10"));
+    assertTrue(jdb.setBreakpoint("Foo.java", 10));
+  }
+
+  @Test void setBreakpointMatchesAddedPhrasing() throws Exception {
+    var jdb = new ResponseJdb(List.of("Added breakpoint Foo.java:10"));
+    assertTrue(jdb.setBreakpoint("Foo.java", 10));
+  }
+
+  @Test void setBreakpointMatchesDeferringPhrasing() throws Exception {
+    var jdb = new ResponseJdb(List.of(
+        "main[1] main[1] Deferring breakpoint Debuggee.java:20., It will be set after the class is loaded."));
+    assertTrue(jdb.setBreakpoint("Debuggee.java", 20));
+  }
+
+  @Test void setBreakpointReturnsFalseOnError() throws Exception {
+    var jdb = new ResponseJdb(List.of("Unable to find source for Foo.java"));
+    assertFalse(jdb.setBreakpoint("Foo.java", 10));
+  }
+
+  @Test void setBreakpointReturnsFalseOnEmptyResponse() throws Exception {
+    var jdb = new ResponseJdb(List.of());
+    assertFalse(jdb.setBreakpoint("Foo.java", 10));
+  }
+
   // ─── DebugSession.removeBreakpoint fix ────────────────────────
 
   @Test void removeBreakpointRemovesFromSessionList() throws Exception {
@@ -98,6 +126,16 @@ class JdbDebuggerTest {
     }
 
     @Override public List<StackFrame> frames() { return fakeFrames; }
+  }
+
+  /** JdbDebugger that returns a fixed response list from sendCommand. */
+  static class ResponseJdb extends JdbDebugger {
+    final List<String> response;
+
+    ResponseJdb(List<String> response) { super(5005, "/tmp", "jdb"); this.response = response; }
+
+    @Override protected List<String> sendCommand(String cmd) { return response; }
+    @Override protected void sendCommandNoWait(String cmd) {}
   }
 
   /** Minimal backend that tracks breakpoint removal. */

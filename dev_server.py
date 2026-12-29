@@ -25,7 +25,8 @@ def parse_args():
     p.add_argument("--javalin-port", type=int, default=9000, help="Javalin port")
     p.add_argument("--static-dir", default="server/src/main/resources/static", help="Static files directory")
     p.add_argument("--poll-interval", type=float, default=1.0, help="File-watch poll interval (s)")
-    return p.parse_args()
+    args, _ = p.parse_known_args()
+    return args
 
 
 class DevServer:

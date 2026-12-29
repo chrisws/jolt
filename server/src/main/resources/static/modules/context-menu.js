@@ -226,22 +226,37 @@ export function initContextMenu() {
       e.preventDefault();
 
       let target = null;
+      let path = null;
+      let line = null;
       const lineEl = e.target.closest('.code-line');
-      
+
       if (lineEl) {
-        const line = Number(lineEl.dataset.line);
+        line = Number(lineEl.dataset.line);
         const lineContent = lineEl.querySelector('.line-content') || lineEl;
         const col = columnFromPoint(lineContent, e.clientX, e.clientY);
-        
+
         const tabs = await import('./tabs.js');
-        const path = tabs.state.activeTab;
-        
+        path = tabs.state.activeTab;
+
         setCaret(path, line, col);
         target = await resolveAt(path, line, col);
-        console.log('[ctx-debug] path=%s line=%d col=%d target=%o', path, line, col, target);
       }
 
       const items = buildCodeMenuItems($viewer, target);
+
+      // Toggle Breakpoint at the clicked line (only when a debug session is active).
+      if (path && line) {
+        const dbg = await import('./debug.js');
+        if (dbg.getActiveSession()) {
+          items.push({ separator: true });
+          items.push({
+            label: 'Toggle Breakpoint',
+            shortcut: 'Ctrl+F8',
+            action: () => dbg.toggleBreakpointAt(path, line),
+          });
+        }
+      }
+
       showMenu(e.clientX, e.clientY, items);
     });
 

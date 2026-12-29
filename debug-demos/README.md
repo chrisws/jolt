@@ -16,12 +16,12 @@ main -> computeSum -> valueAt
 Good for testing: breakpoints, step over/into/out, continue/pause, stack frames,
 variable inspection, and expression evaluation.
 
-| Symbol | Where | Notes |
-|--------|-------|-------|
-| `data` | `main` | the input array |
-| `total` | `main` | result of `computeSum` |
-| `sum`, `i` | `computeSum` | loop accumulator / index |
-| `data`, `i` | `valueAt` | element being doubled |
+| Symbol      | Where        | Notes                    |
+|-------------|--------------|--------------------------|
+| `data`      | `main`       | the input array          |
+| `total`     | `main`       | result of `computeSum`   |
+| `sum`, `i`  | `computeSum` | loop accumulator / index |
+| `data`, `i` | `valueAt`    | element being doubled    |
 
 Suggested breakpoints: the `sum += valueAt(...)` line in `computeSum` (loop),
 and the `return data[i] * 2;` line in `valueAt` (deepest frame).

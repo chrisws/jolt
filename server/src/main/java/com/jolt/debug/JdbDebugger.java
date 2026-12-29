@@ -26,6 +26,9 @@ import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
  * Java debugger backend that drives JDB (the JDK's built-in debugger) as a subprocess.
  *
@@ -37,6 +40,8 @@ import java.util.regex.Pattern;
  * Commands are sent via stdin; responses are parsed from stdout.
  */
 public class JdbDebugger implements DebuggerBackend {
+
+  private static final Logger log = LoggerFactory.getLogger(JdbDebugger.class);
 
   /** Matches a JDB stack-frame location: {@code com.foo.Bar.method(File.java:42)}. */
   private static final Pattern FRAME_PATTERN = Pattern.compile(
@@ -144,10 +149,17 @@ public class JdbDebugger implements DebuggerBackend {
     } catch (IOException ignored) {}
   }
 
+  /** Response lines for the in-flight {@link #sendCommand}, offered by the reader thread. */
+  private volatile BlockingQueue<String> responseQueue;
+  /** Serialises command/response exchanges so only one sendCommand runs at a time. */
+  private final Object commandLock = new Object();
+
   private void readLoop() {
     try {
       String line;
       while ((line = jdbOut.readLine()) != null) {
+        BlockingQueue<String> q = responseQueue;
+        if (q != null) q.offer(line);
         handleJdbLine(line);
       }
     } catch (IOException e) {
@@ -210,19 +222,33 @@ public class JdbDebugger implements DebuggerBackend {
 
   // ─── Command helpers ──────────────────────────────────────────
 
-  /** Send a JDB command and collect response lines until the prompt. */
+  /**
+   * Send a JDB command and collect response lines until the prompt.
+   *
+   * <p>The reader thread owns {@code jdbOut}; response lines are offered to the
+   * queue registered here, so this method never reads the stream directly (which
+   * would race with the reader thread).
+   */
   protected List<String> sendCommand(String cmd) throws IOException, InterruptedException {
-    jdbIn.write(cmd + "\n");
-    jdbIn.flush();
-
-    List<String> responses = new ArrayList<>();
-    String line;
-    int timeout = 50; // max lines to collect
-    while (timeout-- > 0 && (line = jdbOut.readLine()) != null) {
-      responses.add(line);
-      if (line.startsWith("> ") || line.matches("^\\w+:.*>$")) break;
+    if (jdbIn == null) throw new IOException("Debugger not connected");
+    synchronized (commandLock) {
+      List<String> responses = new ArrayList<>();
+      BlockingQueue<String> q = new LinkedBlockingQueue<>();
+      responseQueue = q;
+      try {
+        jdbIn.write(cmd + "\n");
+        jdbIn.flush();
+        String line;
+        int timeout = 50; // max lines to collect
+        while (timeout-- > 0 && (line = q.poll(3, TimeUnit.SECONDS)) != null) {
+          responses.add(line);
+          if (line.startsWith("> ") || line.matches("^\\w+:.*>$")) break;
+        }
+      } finally {
+        responseQueue = null;
+      }
+      return responses;
     }
-    return responses;
   }
 
   /** Write a command without waiting for a response (avoids reader-thread races). */
@@ -240,16 +266,29 @@ public class JdbDebugger implements DebuggerBackend {
     String cmd = "stop at " + filePath + ":" + line;
     List<String> resp = sendCommand(cmd);
 
+    // Diagnostic: capture the raw JDB response so the success/error phrasing
+    // (and the source path JDB actually sees) can be verified against real output.
+    log.debug("JDB breakpoint '{}' -> {}", cmd, resp);
+
     for (String r : resp) {
-      if (r.contains("Breakpoint set") || r.contains("added")) {
+      String low = r.toLowerCase();
+      // JDB confirms a breakpoint with "Breakpoint set at ...", "Added breakpoint ...",
+      // or — when the class is not loaded yet — "Deferring breakpoint X:Y. It will be
+      // set after the class is loaded." All three mean the breakpoint was accepted.
+      if (low.contains("breakpoint set") || low.contains("set breakpoint")
+          || low.contains("added") || low.contains("deferring")) {
         String bpId = "bp-" + (++bpCounter);
         breakpoints.put(bpId, cmd);
+        log.debug("JDB breakpoint set ok: {}", r);
         return true;
       }
-      if (r.contains("Error") || r.contains("not found")) {
+      if (low.contains("error") || low.contains("not found") || low.contains("unable to")
+          || low.contains("no such") || low.contains("cannot")) {
+        log.warn("JDB breakpoint failed: {}", r);
         return false;
       }
     }
+    log.warn("JDB breakpoint '{}' produced no recognised response: {}", cmd, resp);
     return false;
   }
 

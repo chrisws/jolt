@@ -1,6 +1,7 @@
 /* ── Debug session state, REST actions, and debug UI ────── */
 
 import { getCaret } from './nav-target.js';
+import { authFetch } from './url-utils.js';
 
 let activeSessionId = null;
 let sessionStatus = '';
@@ -13,7 +14,7 @@ export function clearActiveSession() { activeSessionId = null; }
 async function postDebug(path, extra) {
   if (!activeSessionId) return null;
   try {
-    const res = await fetch(path, {
+    const res = await authFetch(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId: activeSessionId, ...(extra || {}) })
@@ -36,28 +37,37 @@ export function stop() {
   renderBreakpoints();
   updateToolbar();
   if (!id) return Promise.resolve(null);
-  return fetch('/api/debug/stop', {
+  return authFetch('/api/debug/stop', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ sessionId: id })
   }).then(r => r.json()).catch(err => { console.error('[debug] stop failed:', err); return null; });
 }
 
-/** Start an attach session using the persisted debug.attach.* settings. */
-export async function run() {
-  try {
-    const res = await fetch('/api/settings');
-    const s = await res.json();
-    const host = s['debug.attach.host'] || 'localhost';
-    const port = Number(s['debug.attach.port'] || 5005);
-    return await startSession({ mode: 'attach', host, port, language: 'java' });
-  } catch (err) { console.error('[debug] run failed:', err); return null; }
+/** Open the Debug sidebar section so the user can configure a session. */
+export function run() {
+  openDebugSection();
+  return Promise.resolve(null);
+}
+
+/** Expand the Debug sidebar section and focus its first control. */
+function openDebugSection() {
+  const section = document.getElementById('debug-section');
+  if (!section) return;
+  document.querySelectorAll('.sidebar, .sidebar-section').forEach(s => {
+    s.classList.add('collapsed');
+    s.querySelector('.section-label')?.classList.add('collapsed');
+  });
+  section.classList.remove('collapsed');
+  section.querySelector('.section-label')?.classList.remove('collapsed');
+  const first = section.querySelector('select, input, button');
+  if (first) first.focus();
 }
 
 /** Start a debug session and adopt it as the active one. */
 export async function startSession(opts) {
   try {
-    const r = await fetch('/api/debug/start', {
+    const r = await authFetch('/api/debug/start', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(opts)
@@ -68,6 +78,7 @@ export async function startSession(opts) {
       sessionStatus = data.status || '';
       ingestBreakpoints(data.breakpoints || []);
       updateToolbar();
+      openDebugPanel();
       refreshState();
     } else if (data && data.error) {
       console.error('[debug] start failed:', data.error);
@@ -96,7 +107,7 @@ export async function toggleBreakpointAt(path, line) {
     const bpId = fileMap.get(line);
     fileMap.delete(line);
     renderBreakpoints();
-    return fetch('/api/debug/breakpoint/remove', {
+    return authFetch('/api/debug/breakpoint/remove', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId: activeSessionId, id: bpId })
@@ -134,7 +145,7 @@ function caretLine() {
 export async function refreshState() {
   if (!activeSessionId) return;
   try {
-    const res = await fetch('/api/debug/state?sessionId=' + encodeURIComponent(activeSessionId));
+    const res = await authFetch('/api/debug/state?sessionId=' + encodeURIComponent(activeSessionId));
     if (!res.ok) return;
     const data = await res.json();
     sessionStatus = data.status || '';
@@ -153,12 +164,12 @@ async function refreshVariables() {
   const $vars = document.getElementById('debug-variables');
   const $frames = document.getElementById('debug-frames');
   try {
-    const res = await fetch('/api/debug/variables?sessionId=' + encodeURIComponent(activeSessionId) + '&frame=0');
+    const res = await authFetch('/api/debug/variables?sessionId=' + encodeURIComponent(activeSessionId) + '&frame=0');
     const vars = res.ok ? await res.json() : [];
     renderVariables($vars, vars);
   } catch (_) { if ($vars) $vars.innerHTML = '<div class="debug-empty">unavailable</div>'; }
   try {
-    const fres = await fetch('/api/debug/frames?sessionId=' + encodeURIComponent(activeSessionId));
+    const fres = await authFetch('/api/debug/frames?sessionId=' + encodeURIComponent(activeSessionId));
     const frames = fres.ok ? await fres.json() : [];
     renderFrames($frames, frames);
   } catch (_) { if ($frames) $frames.innerHTML = '<div class="debug-empty">unavailable</div>'; }
@@ -196,7 +207,7 @@ async function evaluateExpr(expr) {
   if (!activeSessionId || !expr) return;
   const $out = document.getElementById('debug-eval-result');
   try {
-    const res = await fetch('/api/debug/evaluate?sessionId=' + encodeURIComponent(activeSessionId) +
+    const res = await authFetch('/api/debug/evaluate?sessionId=' + encodeURIComponent(activeSessionId) +
       '&expr=' + encodeURIComponent(expr));
     const data = await res.ok ? await res.json() : null;
     if ($out) $out.textContent = data ? String(data.result) : 'error';
@@ -215,6 +226,7 @@ export function handleDebugEvent(data) {
       });
       import('./file-viewer.js').then(m => m.openAtLine(data.filePath, data.line));
     }
+    openDebugPanel();
     refreshState();
   } else if (type === 'paused') {
     sessionStatus = 'paused';
@@ -272,46 +284,57 @@ function highlightCurrent(file, line) {
 
 function updateToolbar() {
   const active = !!activeSessionId;
-  const ids = ['dbg-step-over-btn', 'dbg-step-into-btn', 'dbg-step-out-btn', 'dbg-resume-btn',
-    'dbg-pause-btn', 'dbg-bp-btn', 'dbg-stop-btn'];
-  for (const id of ids) {
+  const controlIds = ['dbg-step-over-btn', 'dbg-step-into-btn', 'dbg-step-out-btn',
+    'dbg-resume-btn', 'dbg-pause-btn', 'dbg-bp-btn', 'dbg-stop-btn-panel'];
+  for (const id of controlIds) {
     const btn = document.getElementById(id);
     if (btn) btn.disabled = !active;
   }
+  const startBtn = document.getElementById('dbg-start-btn');
+  const stopBtn = document.getElementById('dbg-stop-btn');
+  if (startBtn) startBtn.disabled = active;
+  if (stopBtn) stopBtn.disabled = !active;
   const $status = document.getElementById('debug-status');
   if ($status) {
     $status.textContent = active ? sessionStatus : '';
     $status.className = 'debug-status' + (sessionStatus === 'paused' ? ' debug-paused' :
       active ? ' debug-running' : '');
   }
-  const $panel = document.getElementById('debug-panel');
-  if ($panel) $panel.classList.toggle('open', active);
 }
 
-/* ── Setup modal ───────────────────────────────────────── */
+function openDebugPanel() {
+  const $panel = document.getElementById('debug-panel');
+  if ($panel) $panel.classList.add('open');
+}
 
-function openSetup() {
-  const $modal = document.getElementById('debug-setup-modal');
-  if (!$modal) return;
-  fetch('/api/settings').then(r => r.json()).then(s => {
+/* ── Setup (sidebar form) ──────────────────────────────── */
+
+function initDebugSetup() {
+  const modeEl = document.getElementById('dbg-mode');
+  if (!modeEl) return;
+  modeEl.addEventListener('change', syncModeFields);
+  const startBtn = document.getElementById('dbg-start-btn');
+  if (startBtn) startBtn.addEventListener('click', submitSetup);
+  const stopBtn = document.getElementById('dbg-stop-btn');
+  if (stopBtn) stopBtn.addEventListener('click', () => stop().then(updateToolbar));
+  const panelBtn = document.getElementById('dbg-panel-btn');
+  if (panelBtn) panelBtn.addEventListener('click', () => {
+    const $panel = document.getElementById('debug-panel');
+    if ($panel) $panel.classList.toggle('open');
+  });
+  authFetch('/api/settings').then(r => r.json()).then(s => {
     const hostEl = document.getElementById('dbg-host');
     const portEl = document.getElementById('dbg-port');
-    if (hostEl) hostEl.value = s['debug.attach.host'] || 'localhost';
-    if (portEl) portEl.value = s['debug.attach.port'] || 5005;
+    if (hostEl && s['debug.attach.host']) hostEl.value = s['debug.attach.host'];
+    if (portEl && s['debug.attach.port']) portEl.value = s['debug.attach.port'];
   }).catch(() => {});
-  $modal.style.display = '';
   syncModeFields();
-}
-
-function closeSetup() {
-  const $modal = document.getElementById('debug-setup-modal');
-  if ($modal) $modal.style.display = 'none';
 }
 
 function syncModeFields() {
   const mode = document.getElementById('dbg-mode');
   const attach = document.getElementById('dbg-attach-fields');
-  const port = document.getElementById('dbg-attach-port');
+  const port = document.getElementById('dbg-port-row');
   const launch = document.getElementById('dbg-launch-fields');
   const isAttach = !mode || mode.value === 'attach';
   if (attach) attach.style.display = isAttach ? '' : 'none';
@@ -321,33 +344,35 @@ function syncModeFields() {
 
 async function submitSetup() {
   const mode = document.getElementById('dbg-mode').value;
+  const language = document.getElementById('dbg-lang').value;
   const $status = document.getElementById('dbg-setup-status');
   let opts;
   if (mode === 'attach') {
     const host = document.getElementById('dbg-host').value.trim() || 'localhost';
     const port = Number(document.getElementById('dbg-port').value) || 5005;
-    opts = { mode: 'attach', host, port, language: 'java' };
-    // Persist for next time
-    fetch('/api/settings', {
+    opts = { mode: 'attach', host, port, language };
+    authFetch('/api/settings', {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ 'debug.attach.host': host, 'debug.attach.port': port })
     }).catch(() => {});
   } else {
     const target = document.getElementById('dbg-target').value.trim();
     if (!target) { if ($status) $status.textContent = 'Target required'; return; }
-    opts = { mode: 'launch', target, language: 'java' };
+    opts = { mode: 'launch', target, language };
   }
   if ($status) $status.textContent = 'Starting…';
   const data = await startSession(opts);
-  if (data && data.sessionId) closeSetup();
-  else if ($status) $status.textContent = (data && data.error) || 'Failed to start';
+  if (data && data.sessionId) {
+    if ($status) $status.textContent = 'Session active';
+  } else if ($status) {
+    $status.textContent = (data && data.error) || 'Failed to start';
+  }
 }
 
 /* ── Init ──────────────────────────────────────────────── */
 
 export function initDebug() {
-  buildToolbar();
-  buildSetupModal();
+  initDebugSetup();
   buildDebugPanel();
 
   // Line-number click toggles breakpoint when a session is active.
@@ -365,67 +390,7 @@ export function initDebug() {
 
   // Re-render gutter markers when the active tab changes.
   window.addEventListener('jolt:tab-changed', renderBreakpoints);
-}
-
-function buildToolbar() {
-  const bar = document.querySelector('.breadcrumb-bar');
-  if (!bar || document.getElementById('debug-toolbar')) return;
-  const tb = document.createElement('div');
-  tb.className = 'debug-toolbar';
-  tb.id = 'debug-toolbar';
-  const buttons = [
-    ['dbg-run-btn', '▶', 'Run / Attach (Shift+F10)', () => openSetup()],
-    ['dbg-step-over-btn', '⤵', 'Step Over (F8)', () => stepOver().then(refreshState)],
-    ['dbg-step-into-btn', '↓', 'Step Into (F7)', () => stepInto().then(refreshState)],
-    ['dbg-step-out-btn', '⤴', 'Step Out (Shift+F8)', () => stepOut().then(refreshState)],
-    ['dbg-resume-btn', '▶▶', 'Resume (F9)', () => resume().then(refreshState)],
-    ['dbg-pause-btn', '⏸', 'Pause (Ctrl+F9)', () => pause()],
-    ['dbg-bp-btn', '●', 'Toggle Breakpoint (Ctrl+F8)', () => toggleBreakpoint()],
-    ['dbg-stop-btn', '■', 'Stop (Shift+F9)', () => stop()]
-  ];
-  for (const [id, glyph, title, fn] of buttons) {
-    const b = document.createElement('button');
-    b.id = id;
-    b.textContent = glyph;
-    b.title = title;
-    b.addEventListener('click', fn);
-    tb.appendChild(b);
-  }
-  const status = document.createElement('span');
-  status.className = 'debug-status';
-  status.id = 'debug-status';
-  tb.appendChild(status);
-  bar.appendChild(tb);
   updateToolbar();
-}
-
-function buildSetupModal() {
-  if (document.getElementById('debug-setup-modal')) return;
-  const modal = document.createElement('div');
-  modal.className = 'modal-backdrop';
-  modal.id = 'debug-setup-modal';
-  modal.style.display = 'none';
-  modal.innerHTML =
-    '<div class="modal-content" role="dialog" aria-modal="true" aria-label="Debug setup">' +
-    '<div class="panel-header"><h2>Debug Setup</h2></div>' +
-    '<div class="setting-row"><label for="dbg-mode">Mode</label>' +
-    '<select id="dbg-mode"><option value="attach">Attach (remote JVM)</option>' +
-    '<option value="launch">Launch</option></select></div>' +
-    '<div class="setting-row" id="dbg-attach-fields"><label for="dbg-host">Host</label>' +
-    '<input type="text" id="dbg-host" value="localhost"></div>' +
-    '<div class="setting-row" id="dbg-attach-port"><label for="dbg-port">Port</label>' +
-    '<input type="number" id="dbg-port" value="5005"></div>' +
-    '<div class="setting-row" id="dbg-launch-fields" style="display:none">' +
-    '<label for="dbg-target">Target (class/jar)</label>' +
-    '<input type="text" id="dbg-target"></div>' +
-    '<div class="modal-actions">' +
-    '<button type="button" class="modal-cancel-btn" id="dbg-setup-cancel">Cancel</button>' +
-    '<button type="button" class="settings-save-btn" id="dbg-setup-start">Start</button></div>' +
-    '<div id="dbg-setup-status"></div></div>';
-  document.body.appendChild(modal);
-  document.getElementById('dbg-mode').addEventListener('change', syncModeFields);
-  document.getElementById('dbg-setup-cancel').addEventListener('click', closeSetup);
-  document.getElementById('dbg-setup-start').addEventListener('click', submitSetup);
 }
 
 function buildDebugPanel() {
@@ -437,6 +402,16 @@ function buildDebugPanel() {
   panel.innerHTML =
     '<div class="panel-header"><h2>Debug</h2>' +
     '<button id="debug-panel-close" aria-label="Close debug">&times;</button></div>' +
+    '<div class="debug-controls" id="debug-controls">' +
+    '<button id="dbg-step-over-btn" title="Step Over (F8)">&#x2B0A;</button>' +
+    '<button id="dbg-step-into-btn" title="Step Into (F7)">&#x2193;</button>' +
+    '<button id="dbg-step-out-btn" title="Step Out (Shift+F8)">&#x2B08;</button>' +
+    '<button id="dbg-resume-btn" title="Resume (F9)">&#x25B6;&#x25B6;</button>' +
+    '<button id="dbg-pause-btn" title="Pause (Ctrl+F9)">&#x23F8;</button>' +
+    '<button id="dbg-bp-btn" title="Toggle Breakpoint (Ctrl+F8)">&#x25CF;</button>' +
+    '<button id="dbg-stop-btn-panel" title="Stop (Shift+F9)">&#x25A0;</button>' +
+    '<span class="debug-status" id="debug-status"></span>' +
+    '</div>' +
     '<div class="debug-section"><h3>Variables</h3><div id="debug-variables">' +
     '<div class="debug-empty">no session</div></div></div>' +
     '<div class="debug-section"><h3>Stack</h3><div id="debug-frames">' +
@@ -449,6 +424,13 @@ function buildDebugPanel() {
   document.getElementById('debug-panel-close').addEventListener('click', () => {
     panel.classList.remove('open');
   });
+  document.getElementById('dbg-step-over-btn').addEventListener('click', () => stepOver().then(refreshState));
+  document.getElementById('dbg-step-into-btn').addEventListener('click', () => stepInto().then(refreshState));
+  document.getElementById('dbg-step-out-btn').addEventListener('click', () => stepOut().then(refreshState));
+  document.getElementById('dbg-resume-btn').addEventListener('click', () => resume().then(refreshState));
+  document.getElementById('dbg-pause-btn').addEventListener('click', () => pause());
+  document.getElementById('dbg-bp-btn').addEventListener('click', () => toggleBreakpoint());
+  document.getElementById('dbg-stop-btn-panel').addEventListener('click', () => stop().then(updateToolbar));
   document.getElementById('debug-eval-btn').addEventListener('click', () => {
     evaluateExpr(document.getElementById('debug-eval-input').value.trim());
   });

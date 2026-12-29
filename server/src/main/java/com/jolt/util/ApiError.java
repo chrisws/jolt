@@ -37,6 +37,7 @@ public final class ApiError {
 
   /** 500 Internal Server Error from an exception. */
   public static void internal(Context ctx, Exception e) {
+    log.error("API [INTERNAL]: Internal server error", e);
     send(ctx, 500, "INTERNAL", "Internal server error", e.getMessage());
   }
 

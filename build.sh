@@ -44,7 +44,7 @@ case "$CMD" in
   ui)      build_server
            java ${JAVA_OPTS} -cp "$JAR" com.jolt.JoltDesktopLauncher "$@" ;;
   dev)     # Start Javalin in background, then Python HMR dev server in foreground
-           mvn -f server/pom.xml compile exec:java -Dexec.mainClass=com.jolt.JoltApp -Dexec.args="$@" -q &
+           mvn -f server/pom.xml compile exec:java -Dexec.mainClass=com.jolt.JoltApp -Dexec.args="$*" -q &
            JAVLIN_PID=$!
            trap "kill $JAVLIN_PID 2>/dev/null; wait $JAVLIN_PID 2>/dev/null" INT TERM EXIT
            # Wait for Javalin to be ready (poll /api/status)
