@@ -35,12 +35,13 @@ cd debug-demos/java
 ./run-jdwp.sh 5005
 ```
 
-Then start a session in **attach** mode:
+Then start a session in **attach** mode. Pass `cwd` pointing at the debuggee's
+source directory so JDB can resolve `stop at Debuggee.java:N`:
 
 ```bash
 curl -s -X POST localhost:8080/api/debug/start \
   -H 'Content-Type: application/json' \
-  -d '{"language":"java","mode":"attach","host":"localhost","port":5005}'
+  -d '{"language":"java","mode":"attach","host":"localhost","port":5005,"cwd":"debug-demos/java"}'
 ```
 
 Or **launch** mode (Jolt spawns the JVM with the JDWP agent):
@@ -48,7 +49,7 @@ Or **launch** mode (Jolt spawns the JVM with the JDWP agent):
 ```bash
 curl -s -X POST localhost:8080/api/debug/start \
   -H 'Content-Type: application/json' \
-  -d '{"language":"java","mode":"launch","target":"Debuggee"}'
+  -d '{"language":"java","mode":"launch","target":"Debuggee","cwd":"debug-demos/java"}'
 ```
 
 ## C/C++ (`cpp/`)

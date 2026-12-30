@@ -1170,6 +1170,7 @@ public class ApiRoutes {
       String host = body.getOrDefault("host", "").toString();
       int port = body.get("port") instanceof Number n ? n.intValue() : -1;
       int pid = body.get("pid") instanceof Number n ? n.intValue() : -1;
+      String cwd = body.getOrDefault("cwd", "").toString();
       @SuppressWarnings("unchecked")
       List<String> args = (List<String>) body.getOrDefault("args", List.of());
 
@@ -1185,7 +1186,7 @@ public class ApiRoutes {
       }
 
       try {
-        DebugSession session = debugMgr.startSession(language, target, args, pid, host, port);
+        DebugSession session = debugMgr.startSession(language, target, args, pid, host, port, cwd);
         ctx.json(session.stateMap());
       } catch (Exception e) {
         log.error("Debug start failed: {}", e.getMessage(), e);

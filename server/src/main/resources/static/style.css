@@ -2077,14 +2077,16 @@ h1.logo a { text-decoration: none; color: inherit; }
 
 /* Breakpoint gutter marker */
 .bp-marker {
-  display: inline-block;
+  position: absolute;
+  left: 4px;
+  top: 50%;
+  transform: translateY(-50%);
   width: 10px;
   height: 10px;
   border-radius: 50%;
   background: #e05252;
   cursor: pointer;
-  position: relative;
-  top: 2px;
+  z-index: 1;
 }
 .bp-marker.pending {
   background: transparent;

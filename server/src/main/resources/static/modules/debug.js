@@ -307,7 +307,7 @@ export function handleDebugEvent(data) {
 
 /* ── Gutter rendering ──────────────────────────────────── */
 
-function renderBreakpoints() {
+function renderBreakpoints(retries = 5) {
   const $viewer = document.getElementById('code-viewer');
   if (!$viewer) return;
   $viewer.querySelectorAll('.bp-marker').forEach(el => el.remove());
@@ -317,17 +317,25 @@ function renderBreakpoints() {
     if (!path) return;
     const fileMap = breakpointsByFile.get(path);
     if (!fileMap) return;
-    for (const [line, bpId] of fileMap.entries()) {
-      const el = $viewer.querySelector('.code-line[data-line="' + line + '"]');
-      if (!el) continue;
-      const marker = document.createElement('span');
-      const isPending = pendingBpIds.has(bpId);
-      marker.className = 'bp-marker' + (isPending ? ' pending' : '');
-      marker.title = isPending ? 'Pending breakpoint — click to remove' : 'Breakpoint — click to remove';
-      marker.addEventListener('click', (e) => { e.stopPropagation(); toggleBreakpointAt(path, line); });
-      const num = el.querySelector('.line-num');
-      if (num) num.before(marker); else el.prepend(marker);
+    function tryRender() {
+      let found = 0;
+      for (const [line, bpId] of fileMap.entries()) {
+        const el = $viewer.querySelector('.code-line[data-line="' + line + '"]');
+        if (!el) continue;
+        found++;
+        const marker = document.createElement('span');
+        const isPending = pendingBpIds.has(bpId);
+        marker.className = 'bp-marker' + (isPending ? ' pending' : '');
+        marker.title = isPending ? 'Pending breakpoint — click to remove' : 'Breakpoint — click to remove';
+        marker.addEventListener('click', (e) => { e.stopPropagation(); toggleBreakpointAt(path, line); });
+        const num = el.querySelector('.line-num');
+        if (num) num.before(marker); else el.prepend(marker);
+      }
+      if (found === 0 && retries > 0) {
+        setTimeout(() => tryRender(), 100);
+      }
     }
+    tryRender();
   });
 }
 
@@ -508,7 +516,7 @@ export function initDebug() {
   });
 
   // Re-render gutter markers when the active tab changes.
-  window.addEventListener('jolt:tab-changed', renderBreakpoints);
+  document.addEventListener('jolt:tab-activated', renderBreakpoints);
   updateToolbar();
 }
 

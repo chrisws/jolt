@@ -69,6 +69,17 @@ public class JdbDebugger implements DebuggerBackend {
   /** Location of a temporary breakpoint used to implement step-out; cleared when hit. */
   private volatile String pendingStepOutLocation;
 
+  /**
+   * Breakpoint commands JDB answered with "Deferring breakpoint ...", meaning the
+   * target class was not loaded when the request was made. JDB only re-resolves a
+   * deferred request on a class-load event, which can silently never arrive for an
+   * attach target, so each deferred command is re-issued once after a short delay.
+   */
+  private final Set<String> deferredBreakpointCommands = ConcurrentHashMap.newKeySet();
+
+  /** Delay before re-issuing a deferred breakpoint, in milliseconds. */
+  protected long deferredRetryMs = 1500;
+
   private volatile Consumer<DebugEvent> eventCallback;
   private Thread readerThread;
 
@@ -118,14 +129,20 @@ public class JdbDebugger implements DebuggerBackend {
 
   @Override
   public void attachRemote(String host, int port) throws Exception {
+    log.info("[JDB] Attaching to remote JVM at {}:{}", host, port);
     // Connect JDB to an already-running JVM; no target process is spawned.
     spawnJdb(socketConnector(host, port));
     Thread.sleep(500);
-    status.set("running"); // target is already running
+    // JDB suspends the target VM on attach; resume it so breakpoints can be hit.
+    log.info("[JDB] Sending 'cont' to resume suspended JVM");
+    List<String> resp = sendCommand("cont");
+    log.info("[JDB] 'cont' acknowledged with {} response line(s)", resp.size());
+    status.set("running");
+    log.info("[JDB] Attach complete, status=running");
   }
 
   /** Spawn the JDB subprocess, wire its I/O, and start the reader thread. */
-  private void spawnJdb(String connector) throws IOException {
+  protected void spawnJdb(String connector) throws IOException {
     jdbProcess = new ProcessBuilder(jdbPath, "-connect", connector)
         .directory(new File(workingDir))
         .redirectErrorStream(false)
@@ -137,6 +154,14 @@ public class JdbDebugger implements DebuggerBackend {
     readerThread = new Thread(this::readLoop, "jdb-reader");
     readerThread.setDaemon(true);
     readerThread.start();
+
+    // Tell JDB where sources live so "stop at File.java:N" can be resolved.
+    // Without this JDB searches only its own working directory and defers
+    // every breakpoint whose source is not there. Use an absolute path so a
+    // relative workingDir is not re-interpreted against JDB's own cwd.
+    if (workingDir != null && !workingDir.isBlank()) {
+      sendCommandNoWait("use sourcepath " + new File(workingDir).getAbsolutePath());
+    }
   }
 
   private void pumpTargetOutput() {
@@ -155,17 +180,20 @@ public class JdbDebugger implements DebuggerBackend {
   private final Object commandLock = new Object();
 
   private void readLoop() {
+    log.info("[JDB] Reader thread started");
     try {
       String line;
       while ((line = jdbOut.readLine()) != null) {
+        log.info("[JDB] <<< {}", line);
         BlockingQueue<String> q = responseQueue;
         if (q != null) q.offer(line);
         handleJdbLine(line);
       }
     } catch (IOException e) {
-      log.debug("JDB reader loop ended with I/O error: {}", e.getMessage());
+      log.info("JDB reader loop ended with I/O error: {}", e.getMessage());
     }
     // Normal EOF (JDB exited cleanly) or a reader I/O error: the session is over.
+    log.info("[JDB] Reader thread ended (EOF or error)");
     onJdbExited();
   }
 
@@ -184,21 +212,27 @@ public class JdbDebugger implements DebuggerBackend {
   private void handleJdbLine(String line) {
     // JDB prints "Breakpoint hit: ..." or "Step completed: ..." etc.
     if (line.contains("Breakpoint hit")) {
+      log.info("[JDB] BREAKPOINT HIT: {}", line);
       parsePosition(line);
       status.set("paused");
       clearPendingStepOut();
+      log.info("[JDB] Emitting breakpointHit event: file={}, line={}, thread={}",
+          currentFile.get(), currentLine.get(), currentThread.get());
       emit(DebugEvent.breakpointHit(sessionId(), currentFile.get(), currentLine.get(), currentThread.get()));
     } else if (line.contains("Step completed") || line.contains("Stepping resumed")) {
+      log.info("[JDB] STEP COMPLETED: {}", line);
       parsePosition(line);
       status.set("paused");
       emit(DebugEvent.stepComplete(sessionId(), currentFile.get(), currentLine.get(), currentThread.get()));
     } else if (line.contains("VM terminated") || line.contains("Disconnected from the target VM")) {
+      log.info("[JDB] VM TERMINATED: {}", line);
       status.set("terminated");
       emit(DebugEvent.terminated(sessionId(), 0));
     } else if (line.startsWith("main:")) {
       // Thread info line — extract thread name
       String thread = line.substring(6).trim();
       currentThread.set(thread);
+      log.debug("[JDB] Thread changed to: {}", thread);
     }
   }
 
@@ -245,6 +279,7 @@ public class JdbDebugger implements DebuggerBackend {
     if (jdbProcess == null || !jdbProcess.isAlive()) {
       throw new IOException("JDB debugger process is not running (session terminated)");
     }
+    log.info("[JDB] >>> {}", cmd);
     synchronized (commandLock) {
       List<String> responses = new ArrayList<>();
       BlockingQueue<String> q = new LinkedBlockingQueue<>();
@@ -261,16 +296,20 @@ public class JdbDebugger implements DebuggerBackend {
       } finally {
         responseQueue = null;
       }
+      log.info("[JDB] <<< {} response line(s) for '{}'", responses.size(), cmd);
       return responses;
     }
   }
 
   /** Write a command without waiting for a response (avoids reader-thread races). */
   protected void sendCommandNoWait(String cmd) {
+    log.info("[JDB] >>> (no-wait) {}", cmd);
     try {
       jdbIn.write(cmd + "\n");
       jdbIn.flush();
-    } catch (IOException ignored) {}
+    } catch (IOException e) {
+      log.warn("[JDB] Failed to send no-wait command '{}': {}", cmd, e.getMessage());
+    }
   }
 
   // ─── Breakpoints ──────────────────────────────────────────────
@@ -278,11 +317,8 @@ public class JdbDebugger implements DebuggerBackend {
   @Override
   public boolean setBreakpoint(String filePath, int line) throws Exception {
     String cmd = "stop at " + filePath + ":" + line;
+    log.info("[JDB] Setting breakpoint: {}", cmd);
     List<String> resp = sendCommand(cmd);
-
-    // Diagnostic: capture the raw JDB response so the success/error phrasing
-    // (and the source path JDB actually sees) can be verified against real output.
-    log.debug("JDB breakpoint '{}' -> {}", cmd, resp);
 
     for (String r : resp) {
       String low = r.toLowerCase();
@@ -293,23 +329,65 @@ public class JdbDebugger implements DebuggerBackend {
           || low.contains("added") || low.contains("deferring")) {
         String bpId = "bp-" + (++bpCounter);
         breakpoints.put(bpId, cmd);
-        log.debug("JDB breakpoint set ok: {}", r);
+        log.info("[JDB] Breakpoint {} set ok: {}", bpId, r);
+        if (low.contains("deferring")) {
+          scheduleDeferredRetry(cmd);
+        }
         return true;
       }
       if (low.contains("error") || low.contains("not found") || low.contains("unable to")
           || low.contains("no such") || low.contains("cannot")) {
-        log.warn("JDB breakpoint failed: {}", r);
+        log.warn("[JDB] Breakpoint failed: {}", r);
         return false;
       }
     }
-    log.warn("JDB breakpoint '{}' produced no recognised response: {}", cmd, resp);
+    log.warn("[JDB] Breakpoint '{}' produced no recognised response: {}", cmd, resp);
     return false;
+  }
+
+  /**
+   * Re-issue a breakpoint JDB deferred once the target has had time to load the
+   * class. JDB resolves deferred breakpoints only on class-load events; for an
+   * attach target the request can otherwise sit deferred forever and never fire.
+   */
+  private void scheduleDeferredRetry(String cmd) {
+    if (!deferredBreakpointCommands.add(cmd)) {
+      return; // already scheduled
+    }
+    Thread t = new Thread(() -> {
+      try {
+        Thread.sleep(deferredRetryMs);
+      } catch (InterruptedException e) {
+        Thread.currentThread().interrupt();
+        return;
+      }
+      if (!deferredBreakpointCommands.remove(cmd)) {
+        return;
+      }
+      if (!isJdbAlive()) {
+        return;
+      }
+      try {
+        List<String> resp = sendCommand(cmd);
+        log.info("[JDB] Re-issued deferred breakpoint '{}': {}", cmd, resp);
+      } catch (Exception e) {
+        log.warn("[JDB] Failed to re-issue deferred breakpoint '{}': {}", cmd, e.getMessage());
+      }
+    }, "jdb-bp-retry");
+    t.setDaemon(true);
+    t.start();
+  }
+
+  /** Whether the JDB subprocess is still running. */
+  protected boolean isJdbAlive() {
+    return jdbProcess != null && jdbProcess.isAlive();
   }
 
   @Override
   public void removeBreakpoint(String backendId) throws Exception {
     String cmd = breakpoints.remove(backendId);
     if (cmd != null) {
+      deferredBreakpointCommands.remove(cmd); // cancel any pending deferred re-issue
       String location = cmd.replace("stop at ", "").trim();
       sendCommand("clear " + location);
     }

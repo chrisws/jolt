@@ -45,9 +45,11 @@ public final class AuthConfig {
     AuthService authService = new AuthService();
     String bootstrapToken = authService.generateToken();
 
+    boolean devMode = System.getProperty("dev") != null || System.getenv("JOLT_DEV") != null;
+    String devSuffix = devMode ? "&dev" : "";
     System.out.println();
     System.out.println("  Jolt server ready");
-    System.out.println("  Open: http://" + host + ":" + port + "/?token=" + bootstrapToken);
+    System.out.println("  Open: http://" + host + ":" + port + "/?token=" + bootstrapToken + devSuffix);
     System.out.println();
 
     final AuthService authRef = authService;

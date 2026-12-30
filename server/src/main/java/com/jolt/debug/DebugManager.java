@@ -64,8 +64,18 @@ public class DebugManager {
    */
   public DebugSession startSession(String language, String target, List<String> args, int pid,
                                    String host, int port) throws Exception {
+    return startSession(language, target, args, pid, host, port, null);
+  }
+
+  /**
+   * Create a new debug session, optionally rooted at {@code cwd}. The working
+   * directory becomes the debugger's source path so breakpoints like
+   * "stop at File.java:N" resolve against the debuggee's sources.
+   */
+  public DebugSession startSession(String language, String target, List<String> args, int pid,
+                                   String host, int port, String cwd) throws Exception {
     String id = UUID.randomUUID().toString();
-    DebuggerBackend backend = createBackend(language);
+    DebuggerBackend backend = createBackend(language, cwd);
 
     // Attempt connection first - only create session on success
     try {
@@ -104,16 +114,21 @@ public class DebugManager {
     return session;
   }
 
-  /** Build the backend for a language, reading tool paths from settings. */
-  private DebuggerBackend createBackend(String language) {
+  /**
+   * Build the backend for a language, reading tool paths from settings. When
+   * {@code cwd} is provided it becomes the debugger's working directory (and
+   * source path); otherwise the project home directory is used.
+   */
+  private DebuggerBackend createBackend(String language, String cwd) {
+    String workDir = (cwd != null && !cwd.isBlank()) ? cwd : homeDir.toString();
     if ("java".equalsIgnoreCase(language)) {
       int port = portCounter.getAndIncrement();
       String jdbPath = resolveSetting("debug.jdb.path", "jdb");
-      return new JdbDebugger(port, homeDir.toString(), jdbPath);
+      return new JdbDebugger(port, workDir, jdbPath);
     }
     if ("cpp".equalsIgnoreCase(language) || "c".equalsIgnoreCase(language)) {
       String gdbPath = resolveSetting("debug.gdb.path", "gdb");
-      return new GdbDebugger(gdbPath, homeDir.toString());
+      return new GdbDebugger(gdbPath, workDir);
     }
     throw new IllegalArgumentException("Unsupported language: " + language);
   }

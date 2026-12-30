@@ -94,6 +94,18 @@ class JdbDebuggerTest {
     assertTrue(jdb.setBreakpoint("Debuggee.java", 20));
   }
 
+  @Test void deferredBreakpointIsReissuedAfterDelay() throws Exception {
+    var jdb = new DeferredRetryJdb();
+    assertTrue(jdb.setBreakpoint("Debuggee.java", 18));
+    // Poll until the retry thread has re-issued the deferred command.
+    long deadline = System.currentTimeMillis() + 5000;
+    while (System.currentTimeMillis() < deadline && jdb.commands.size() < 2) {
+      Thread.sleep(20);
+    }
+    assertEquals(List.of("stop at Debuggee.java:18", "stop at Debuggee.java:18"), jdb.commands,
+        "deferred breakpoint must be re-issued once after the delay");
+  }
+
   @Test void setBreakpointReturnsFalseOnError() throws Exception {
     var jdb = new ResponseJdb(List.of("Unable to find source for Foo.java"));
     assertFalse(jdb.setBreakpoint("Foo.java", 10));
@@ -187,7 +199,93 @@ class JdbDebuggerTest {
     assertTrue(backend.setBpCalls.contains("src/Bar.java:20"));
   }
 
+  // ─── Attach mode ──────────────────────────────────────────────
+
+  @Test void attachRemoteSendsContToResumeJvm() throws Exception {
+    var jdb = new AttachTestJdb();
+    jdb.attachRemote("localhost", 5005);
+    assertTrue(jdb.commands.contains("cont"), "attachRemote must send cont to resume the suspended JVM");
+    assertEquals("running", jdb.status());
+  }
+
+  @Test void attachRemoteUsesAcknowledgedCont() throws Exception {
+    var jdb = new AckContJdb();
+    jdb.attachRemote("localhost", 5005);
+    assertTrue(jdb.ackedCommands.contains("cont"),
+        "cont must be sent via sendCommand so JDB acknowledges it");
+    assertTrue(jdb.noWaitCommands.isEmpty(),
+        "no blind no-wait commands should be sent during attach");
+  }
+
+  // ─── DebugManager cwd → backend working directory ─────────────
+
+  @Test void createBackendUsesCwdAsWorkingDir() throws Exception {
+    var mgr = new DebugManager(Path.of("/home"), null);
+    Method createBackend = DebugManager.class.getDeclaredMethod(
+        "createBackend", String.class, String.class);
+    createBackend.setAccessible(true);
+    Object backend = createBackend.invoke(mgr, "java", "/tmp/debug-demos/java");
+    assertEquals("/tmp/debug-demos/java", workingDirOf(backend));
+  }
+
+  @Test void createBackendFallsBackToHomeDirWhenCwdBlank() throws Exception {
+    var mgr = new DebugManager(Path.of("/home/proj"), null);
+    Method createBackend = DebugManager.class.getDeclaredMethod(
+        "createBackend", String.class, String.class);
+    createBackend.setAccessible(true);
+    Object backend = createBackend.invoke(mgr, "java", "");
+    assertEquals("/home/proj", workingDirOf(backend));
+  }
+
+  private static String workingDirOf(Object backend) throws Exception {
+    Field wdField = JdbDebugger.class.getDeclaredField("workingDir");
+    wdField.setAccessible(true);
+    return (String) wdField.get(backend);
+  }
+
   // ─── Test doubles ─────────────────────────────────────────────
+
+  /** JdbDebugger that overrides spawnJdb and records commands for attach-mode testing. */
+  static class AttachTestJdb extends JdbDebugger {
+    final List<String> commands = new ArrayList<>();
+
+    AttachTestJdb() { super(5005, "/tmp", "jdb"); }
+
+    @Override protected void spawnJdb(String connector) {}
+    @Override protected void sendCommandNoWait(String cmd) { commands.add(cmd); }
+    @Override protected List<String> sendCommand(String cmd) { commands.add(cmd); return List.of(); }
+  }
+
+  /** JdbDebugger with a short deferred-retry delay that records every command. */
+  static class DeferredRetryJdb extends JdbDebugger {
+    final List<String> commands = new ArrayList<>();
+
+    DeferredRetryJdb() {
+      super(5005, "/tmp", "jdb");
+      deferredRetryMs = 50;
+    }
+
+    @Override protected List<String> sendCommand(String cmd) {
+      commands.add(cmd);
+      return List.of("Deferring breakpoint " + cmd.replace("stop at ", "")
+          + ". It will be set after the class is loaded.");
+    }
+
+    @Override protected void sendCommandNoWait(String cmd) {}
+    @Override protected boolean isJdbAlive() { return true; }
+  }
+
+  /** JdbDebugger that separates acknowledged and no-wait commands. */
+  static class AckContJdb extends JdbDebugger {
+    final List<String> ackedCommands = new ArrayList<>();
+    final List<String> noWaitCommands = new ArrayList<>();
+
+    AckContJdb() { super(5005, "/tmp", "jdb"); }
+
+    @Override protected void spawnJdb(String connector) {}
+    @Override protected void sendCommandNoWait(String cmd) { noWaitCommands.add(cmd); }
+    @Override protected List<String> sendCommand(String cmd) { ackedCommands.add(cmd); return List.of(); }
+  }
 
   /** JdbDebugger that records commands instead of doing I/O. */
   static class RecordingJdb extends JdbDebugger {

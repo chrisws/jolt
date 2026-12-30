@@ -4,13 +4,24 @@
  * Scenario: main -> computeSum -> valueAt, with a loop and inspectable
  * locals. Compile, then attach with JDWP (see ../README.md) or launch via
  * the /api/debug/start endpoint.
+ *
+ * The program loops indefinitely with a 2-second pause between iterations,
+ * allowing time to attach a debugger and set breakpoints.
  */
 public class Debuggee {
 
-  public static void main(String[] args) {
+  public static void main(String[] args) throws InterruptedException {
     int[] data = {3, 1, 4, 1, 5, 9, 2, 6};
-    int total = computeSum(data);
-    System.out.println("sum=" + total);
+    int iteration = 0;
+
+    while (true) {
+      iteration++;
+      System.out.println("=== Iteration " + iteration + " ===");
+      int total = computeSum(data);
+      System.out.println("sum=" + total);
+      System.out.println("Sleeping 2 seconds — attach debugger now...");
+      Thread.sleep(2000);
+    }
   }
 
   /** Sum of {@code data[i] * 2} over the array. */

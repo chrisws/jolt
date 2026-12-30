@@ -72,7 +72,11 @@ class DevServer:
     async def handle_index(self, request: web.Request) -> web.Response:
         idx = self.static_dir / "index.html"
         if idx.is_file():
-            return web.Response(body=idx.read_bytes(), content_type="text/html")
+            return web.Response(
+                body=idx.read_bytes(),
+                content_type="text/html",
+                headers={"Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://* wss://*; img-src 'self' data:; font-src 'self'"}
+            )
         return web.Response(status=404, text="Not found")
 
     async def handle_static(self, request: web.Request) -> web.Response:

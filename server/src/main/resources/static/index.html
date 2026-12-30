@@ -363,7 +363,7 @@
   <script>
     if (new URLSearchParams(location.search).has('dev')) {
       (function() {
-        const ws = new WebSocket('ws://' + location.host + '/ws/hmr');
+        const ws = new WebSocket('ws://localhost:5173/ws/hmr');
         ws.onmessage = function(e) {
           var data = JSON.parse(e.data);
           if (data.type === 'reload') {
