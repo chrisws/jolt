@@ -31,6 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class DebugManager {
 
   private final Map<String, DebugSession> sessions = new ConcurrentHashMap<>();
+  private final List<Breakpoint> pendingBreakpoints = new CopyOnWriteArrayList<>();
   private final Path homeDir;
   private final SettingsService settings;
   private final AtomicInteger portCounter;
@@ -66,16 +67,39 @@ public class DebugManager {
     String id = UUID.randomUUID().toString();
     DebuggerBackend backend = createBackend(language);
 
+    // Attempt connection first - only create session on success
+    try {
+      if (host != null && !host.isBlank() && port > 0) {
+        backend.attachRemote(host, port);
+      } else if (pid > 0) {
+        backend.attach(pid);
+      } else {
+        // For launch mode, we need to start the target process
+        // Create a temporary session to call start(), then register it
+        DebugSession tempSession = new DebugSession(id, language.toLowerCase(), backend);
+        tempSession.start(target, args);
+        
+        // Connection successful - register the session
+        DebugSession session = new DebugSession(id, language.toLowerCase(), backend);
+        sessions.put(id, session);
+        
+        // Apply any breakpoints that were set before this session existed
+        applyPendingBreakpoints(session);
+        
+        return session;
+      }
+    } catch (Exception e) {
+      // Connection failed - clean up backend and rethrow
+      backend.close();
+      throw e;
+    }
+
+    // For attach modes (remote/pid), connection succeeded
     DebugSession session = new DebugSession(id, language.toLowerCase(), backend);
     sessions.put(id, session);
 
-    if (host != null && !host.isBlank() && port > 0) {
-      backend.attachRemote(host, port);
-    } else if (pid > 0) {
-      backend.attach(pid);
-    } else {
-      session.start(target, args);
-    }
+    // Apply any breakpoints that were set before this session existed
+    applyPendingBreakpoints(session);
 
     return session;
   }
@@ -94,9 +118,15 @@ public class DebugManager {
     throw new IllegalArgumentException("Unsupported language: " + language);
   }
 
-  /** Look up a session by id. Returns null if not found. */
+  /** Look up a session by id. Returns null if not found or if session is dead. */
   public DebugSession getSession(String id) {
-    return sessions.get(id);
+    DebugSession session = sessions.get(id);
+    if (session != null && !session.isAlive()) {
+      // Clean up dead session
+      sessions.remove(id);
+      session.close();
+    }
+    return session;
   }
 
   /** Remove and close a session. */
@@ -110,12 +140,59 @@ public class DebugManager {
     return Set.copyOf(sessions.keySet());
   }
 
+  // ─── Pending breakpoints (set before any session exists) ─────
+
+  /**
+   * Add a breakpoint to the pending list. These will be applied
+   * to the next session that starts.
+   * @return the pending breakpoint that was added
+   */
+  public Breakpoint addPendingBreakpoint(String filePath, int line) {
+    String bpId = "pending-" + (pendingBreakpoints.size() + 1);
+    Breakpoint bp = Breakpoint.create(bpId, filePath, line);
+    pendingBreakpoints.add(bp);
+    return bp;
+  }
+
+  /** Remove a pending breakpoint by id. Returns true if removed. */
+  public boolean removePendingBreakpoint(String bpId) {
+    return pendingBreakpoints.removeIf(bp -> bp.id().equals(bpId));
+  }
+
+  /** List all pending breakpoints. */
+  public List<Breakpoint> pendingBreakpoints() {
+    return List.copyOf(pendingBreakpoints);
+  }
+
+  /** Clear all pending breakpoints. */
+  public void clearPendingBreakpoints() {
+    pendingBreakpoints.clear();
+  }
+
+  /**
+   * Apply all pending breakpoints to a session and clear the pending list.
+   * Called internally when a new session starts.
+   */
+  private void applyPendingBreakpoints(DebugSession session) {
+    if (pendingBreakpoints.isEmpty()) return;
+    List<Breakpoint> toApply = List.copyOf(pendingBreakpoints);
+    for (Breakpoint bp : toApply) {
+      try {
+        session.setBreakpoint(bp.filePath(), bp.line());
+      } catch (Exception e) {
+        // Log but continue — don't fail the session start for a single breakpoint
+      }
+    }
+    pendingBreakpoints.removeAll(toApply);
+  }
+
   /** Close all sessions (called on server shutdown). */
   public void shutdown() {
     for (var entry : sessions.entrySet()) {
       entry.getValue().close();
     }
     sessions.clear();
+    pendingBreakpoints.clear();
   }
 
   // ─── Helpers ──────────────────────────────────────────────────

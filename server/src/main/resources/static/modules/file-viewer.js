@@ -38,16 +38,9 @@ export async function loadFile(path) {
     renderBreadcrumb(path);
     updateLintButtonVisibility(path);
 
-    // Click line number → toggle breakpoint when a debug session is active,
-    // otherwise report an issue on that line.
+    // Click line number → toggle breakpoint (handled by debug.js).
     $viewer.querySelectorAll('.line-num').forEach(el => {
       el.style.cursor = 'pointer';
-      el.addEventListener('click', () => {
-        import('./debug.js').then(dbg => {
-          if (dbg.getActiveSession()) return; // debug.js handles breakpoint toggle
-          return import('./user-data.js').then(m => m.reportCodeIssue(path, Number(el.textContent)));
-        });
-      });
     });
 
     $viewer.focus();

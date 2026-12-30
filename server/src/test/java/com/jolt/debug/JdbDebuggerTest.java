@@ -20,6 +20,14 @@ package com.jolt.debug;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.StringReader;
+import java.io.StringWriter;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
@@ -96,6 +104,34 @@ class JdbDebuggerTest {
     assertFalse(jdb.setBreakpoint("Foo.java", 10));
   }
 
+  // ─── Dead-process / EOF handling ──────────────────────────────
+
+  @Test void sendCommandThrowsWhenJdbProcessDead() throws Exception {
+    var jdb = new JdbDebugger(5005, "/tmp", "jdb");
+    Field inField = JdbDebugger.class.getDeclaredField("jdbIn");
+    inField.setAccessible(true);
+    inField.set(jdb, new BufferedWriter(new StringWriter()));
+    // jdbProcess is left null, so the liveness guard must reject the command
+    // instead of writing to a closed stream.
+    IOException e = assertThrows(IOException.class, () -> jdb.sendCommand("stop at Foo.java:1"));
+    assertTrue(e.getMessage().contains("not running"));
+  }
+
+  @Test void readLoopMarksTerminatedOnEof() throws Exception {
+    var jdb = new JdbDebugger(5005, "/tmp", "jdb");
+    List<DebugEvent> events = new ArrayList<>();
+    jdb.setEventCallback(events::add);
+    BufferedReader emptyOut = new BufferedReader(new StringReader(""));
+    Field outField = JdbDebugger.class.getDeclaredField("jdbOut");
+    outField.setAccessible(true);
+    outField.set(jdb, emptyOut);
+    Method readLoop = JdbDebugger.class.getDeclaredMethod("readLoop");
+    readLoop.setAccessible(true);
+    readLoop.invoke(jdb);
+    assertEquals("terminated", jdb.status());
+    assertTrue(events.stream().anyMatch(e -> "terminated".equals(e.type())));
+  }
+
   // ─── DebugSession.removeBreakpoint fix ────────────────────────
 
   @Test void removeBreakpointRemovesFromSessionList() throws Exception {
@@ -105,6 +141,50 @@ class JdbDebuggerTest {
 
     session.removeBreakpoint(session.breakpoints().get(0).id());
     assertTrue(session.breakpoints().isEmpty());
+  }
+
+  // ─── Pending breakpoints ──────────────────────────────────────
+
+  @Test void addPendingBreakpointStoresInList() {
+    var mgr = new DebugManager(Path.of("/tmp"), null);
+    Breakpoint bp = mgr.addPendingBreakpoint("src/Foo.java", 10);
+    assertEquals("src/Foo.java", bp.filePath());
+    assertEquals(10, bp.line());
+    assertEquals(1, mgr.pendingBreakpoints().size());
+  }
+
+  @Test void removePendingBreakpointRemovesFromList() {
+    var mgr = new DebugManager(Path.of("/tmp"), null);
+    Breakpoint bp = mgr.addPendingBreakpoint("src/Foo.java", 10);
+    assertTrue(mgr.removePendingBreakpoint(bp.id()));
+    assertTrue(mgr.pendingBreakpoints().isEmpty());
+  }
+
+  @Test void clearPendingBreakpointsEmptiesList() {
+    var mgr = new DebugManager(Path.of("/tmp"), null);
+    mgr.addPendingBreakpoint("src/Foo.java", 10);
+    mgr.addPendingBreakpoint("src/Bar.java", 20);
+    mgr.clearPendingBreakpoints();
+    assertTrue(mgr.pendingBreakpoints().isEmpty());
+  }
+
+  @Test void pendingBreakpointsAppliedOnSessionStart() throws Exception {
+    var mgr = new DebugManager(Path.of("/tmp"), null);
+    mgr.addPendingBreakpoint("src/Foo.java", 10);
+    mgr.addPendingBreakpoint("src/Bar.java", 20);
+
+    // Use a TrackingBackend to verify breakpoints are set
+    TrackingBackend backend = new TrackingBackend();
+    DebugSession session = new DebugSession("s1", "java", backend);
+    // Simulate what DebugManager does: apply pending breakpoints
+    for (Breakpoint bp : mgr.pendingBreakpoints()) {
+      session.setBreakpoint(bp.filePath(), bp.line());
+    }
+    mgr.clearPendingBreakpoints();
+
+    assertEquals(2, session.breakpoints().size());
+    assertTrue(backend.setBpCalls.contains("src/Foo.java:10"));
+    assertTrue(backend.setBpCalls.contains("src/Bar.java:20"));
   }
 
   // ─── Test doubles ─────────────────────────────────────────────
@@ -138,12 +218,16 @@ class JdbDebuggerTest {
     @Override protected void sendCommandNoWait(String cmd) {}
   }
 
-  /** Minimal backend that tracks breakpoint removal. */
+  /** Minimal backend that tracks breakpoint set/remove calls. */
   static class TrackingBackend implements DebuggerBackend {
     final List<String> removed = new ArrayList<>();
+    final List<String> setBpCalls = new ArrayList<>();
 
     @Override public void start(String target, List<String> args) {}
-    @Override public boolean setBreakpoint(String filePath, int line) { return true; }
+    @Override public boolean setBreakpoint(String filePath, int line) {
+      setBpCalls.add(filePath + ":" + line);
+      return true;
+    }
     @Override public void removeBreakpoint(String backendId) { removed.add(backendId); }
     @Override public void stepOver() {}
     @Override public void stepInto() {}

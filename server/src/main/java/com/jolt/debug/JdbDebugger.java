@@ -163,10 +163,21 @@ public class JdbDebugger implements DebuggerBackend {
         handleJdbLine(line);
       }
     } catch (IOException e) {
-      if ("running".equals(status.get())) {
-        status.set("terminated");
-        emit(DebugEvent.terminated(sessionId(), -1));
-      }
+      log.debug("JDB reader loop ended with I/O error: {}", e.getMessage());
+    }
+    // Normal EOF (JDB exited cleanly) or a reader I/O error: the session is over.
+    onJdbExited();
+  }
+
+  /**
+   * Mark the session terminated when the JDB process exits. Invoked on normal EOF
+   * and on reader I/O errors, so a dead JDB never leaves the session looking alive
+   * (which previously caused stale-session retries and "Stream closed" 500s).
+   */
+  private void onJdbExited() {
+    if (!"terminated".equals(status.get())) {
+      status.set("terminated");
+      emit(DebugEvent.terminated(sessionId(), -1));
     }
   }
 
@@ -231,6 +242,9 @@ public class JdbDebugger implements DebuggerBackend {
    */
   protected List<String> sendCommand(String cmd) throws IOException, InterruptedException {
     if (jdbIn == null) throw new IOException("Debugger not connected");
+    if (jdbProcess == null || !jdbProcess.isAlive()) {
+      throw new IOException("JDB debugger process is not running (session terminated)");
+    }
     synchronized (commandLock) {
       List<String> responses = new ArrayList<>();
       BlockingQueue<String> q = new LinkedBlockingQueue<>();

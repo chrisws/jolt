@@ -42,8 +42,8 @@
       </nav>
 
       <!-- GIT -->
-      <nav class="sidebar-section" id="git-changes-section" aria-label="Git">
-        <div class="section-label" role="button" tabindex="0" aria-expanded="false" aria-controls="git-changes-list">Git</div>
+      <nav class="sidebar-section collapsed" id="git-changes-section" aria-label="Git">
+        <div class="section-label collapsed" role="button" tabindex="0" aria-expanded="false" aria-controls="git-changes-list">Git</div>
         <div id="git-changes-list">
           <a href="#/git/stats" class="sidebar-link git-stats-link" title="Repository statistics">&#x1F4CA; Repository Stats</a>
           <a href="#/git/changes" class="sidebar-link" title="Working tree changes">&#x1F504; Changes</a>
@@ -54,10 +54,20 @@
       </nav>
 
       <!-- Debug -->
-      <nav class="sidebar-section" id="debug-section" aria-label="Debug">
-        <div class="section-label" role="button" tabindex="0" aria-expanded="false" aria-controls="debug-setup">Debug</div>
+      <nav class="sidebar-section collapsed" id="debug-section" aria-label="Debug">
+        <div class="section-label collapsed" role="button" tabindex="0" aria-expanded="false" aria-controls="debug-setup">Debug</div>
         <div id="debug-setup">
           <div class="debug-setup-form">
+            <div class="setting-row">
+              <label for="dbg-config-select">Configuration</label>
+              <div style="display: flex; gap: 4px;">
+                <select id="dbg-config-select" style="flex: 1;">
+                  <option value="">New configuration</option>
+                </select>
+                <button type="button" id="dbg-config-edit-btn" title="Edit configuration">&#x270E;</button>
+                <button type="button" id="dbg-config-new-btn" title="New configuration">&#xFF0B;</button>
+              </div>
+            </div>
             <div class="setting-row">
               <label for="dbg-lang">Language</label>
               <select id="dbg-lang">
@@ -95,14 +105,14 @@
       </nav>
 
       <!-- Bookmarks -->
-      <nav class="sidebar-section" id="bookmark-section" aria-label="Bookmarks">
-        <div class="section-label" role="button" tabindex="0" aria-expanded="false" aria-controls="bookmark-list">Bookmarks</div>
+      <nav class="sidebar-section collapsed" id="bookmark-section" aria-label="Bookmarks">
+        <div class="section-label collapsed" role="button" tabindex="0" aria-expanded="false" aria-controls="bookmark-list">Bookmarks</div>
         <div id="bookmark-list"></div>
       </nav>
 
       <!-- Recent files -->
-      <nav class="sidebar-section" id="recent-section" aria-label="Recent">
-        <div class="section-label" role="button" tabindex="0" aria-expanded="false" aria-controls="recent-list">Recent</div>
+      <nav class="sidebar-section collapsed" id="recent-section" aria-label="Recent">
+        <div class="section-label collapsed" role="button" tabindex="0" aria-expanded="false" aria-controls="recent-list">Recent</div>
         <div id="recent-list"></div>
       </nav>
 

@@ -122,6 +122,9 @@ public final class ServerBootstrap {
     SettingsService settingsService = new SettingsService(homeDir);
     DebugManager debugMgr = new DebugManager(homeDir, settingsService);
     routes.setDebugManager(debugMgr);
+    
+    var configSvc = new com.jolt.debug.DebugConfigService(homeDir);
+    routes.setDebugConfigService(configSvc);
 
     // ─── Lint service ────────────────────────────────────────
     var compileDb = com.jolt.parse.CompileDb.loadFromProject(homeDir);

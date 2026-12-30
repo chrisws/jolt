@@ -244,17 +244,15 @@ export function initContextMenu() {
 
       const items = buildCodeMenuItems($viewer, target);
 
-      // Toggle Breakpoint at the clicked line (only when a debug session is active).
+      // Toggle Breakpoint at the clicked line (always available).
       if (path && line) {
         const dbg = await import('./debug.js');
-        if (dbg.getActiveSession()) {
-          items.push({ separator: true });
-          items.push({
-            label: 'Toggle Breakpoint',
-            shortcut: 'Ctrl+F8',
-            action: () => dbg.toggleBreakpointAt(path, line),
-          });
-        }
+        items.push({ separator: true });
+        items.push({
+          label: 'Toggle Breakpoint',
+          shortcut: 'Ctrl+F8',
+          action: () => dbg.toggleBreakpointAt(path, line),
+        });
       }
 
       showMenu(e.clientX, e.clientY, items);

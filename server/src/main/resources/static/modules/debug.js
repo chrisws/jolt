@@ -6,10 +6,44 @@ import { authFetch } from './url-utils.js';
 let activeSessionId = null;
 let sessionStatus = '';
 const breakpointsByFile = new Map(); // filePath -> Map<line, bpId>
+const pendingBpIds = new Set(); // set of breakpoint IDs that are pending (no session)
+let debugConfigs = []; // list of saved configurations
+let selectedConfigId = null; // currently selected config
 
 export function setActiveSession(id) { activeSessionId = id || null; }
 export function getActiveSession() { return activeSessionId; }
 export function clearActiveSession() { activeSessionId = null; }
+
+/** Load all debug configurations from server. */
+export async function loadConfigs() {
+  try {
+    const res = await authFetch('/api/debug/configs');
+    if (res.ok) {
+      debugConfigs = await res.json();
+      updateConfigDropdown();
+    }
+  } catch (err) { console.error('[debug] failed to load configs:', err); }
+}
+
+/** Update the configuration dropdown in the sidebar. */
+function updateConfigDropdown() {
+  const select = document.getElementById('dbg-config-select');
+  if (!select) return;
+  select.innerHTML = '<option value="">New configuration</option>';
+  for (const config of debugConfigs) {
+    const opt = document.createElement('option');
+    opt.value = config.id;
+    opt.textContent = config.name;
+    select.appendChild(opt);
+  }
+  if (selectedConfigId) select.value = selectedConfigId;
+}
+
+/** Get the currently selected configuration. */
+function getSelectedConfig() {
+  if (!selectedConfigId) return null;
+  return debugConfigs.find(c => c.id === selectedConfigId);
+}
 
 async function postDebug(path, extra) {
   if (!activeSessionId) return null;
@@ -34,14 +68,15 @@ export function stop() {
   activeSessionId = null;
   sessionStatus = '';
   breakpointsByFile.clear();
+  pendingBpIds.clear();
   renderBreakpoints();
   updateToolbar();
-  if (!id) return Promise.resolve(null);
+  if (!id) { loadPendingBreakpoints(); return Promise.resolve(null); }
   return authFetch('/api/debug/stop', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ sessionId: id })
-  }).then(r => r.json()).catch(err => { console.error('[debug] stop failed:', err); return null; });
+  }).then(r => r.json()).then(data => { loadPendingBreakpoints(); return data; }).catch(err => { console.error('[debug] stop failed:', err); loadPendingBreakpoints(); return null; });
 }
 
 /** Open the Debug sidebar section so the user can configure a session. */
@@ -89,7 +124,6 @@ export async function startSession(opts) {
 
 /** Add/remove a breakpoint at the caret line in the active file. */
 export function toggleBreakpoint() {
-  if (!activeSessionId) return Promise.resolve(null);
   return import('./tabs.js').then(tabs => {
     const path = tabs.state.activeTab;
     if (!path) return null;
@@ -106,20 +140,46 @@ export async function toggleBreakpointAt(path, line) {
   if (fileMap && fileMap.has(line)) {
     const bpId = fileMap.get(line);
     fileMap.delete(line);
+    pendingBpIds.delete(bpId);
     renderBreakpoints();
-    return authFetch('/api/debug/breakpoint/remove', {
+    if (activeSessionId) {
+      return authFetch('/api/debug/breakpoint/remove', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: activeSessionId, id: bpId })
+      }).then(r => r.json()).catch(() => null);
+    }
+    // Remove from pending list
+    return authFetch('/api/debug/breakpoint/pending/remove', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sessionId: activeSessionId, id: bpId })
+      body: JSON.stringify({ id: bpId })
     }).then(r => r.json()).catch(() => null);
   }
-  const data = await postDebug('/api/debug/breakpoint', { filePath: path, line });
-  if (data && data.breakpoints) ingestBreakpoints(data.breakpoints);
+  if (activeSessionId) {
+    const data = await postDebug('/api/debug/breakpoint', { filePath: path, line });
+    if (data && data.breakpoints) ingestBreakpoints(data.breakpoints);
+    renderBreakpoints();
+    return data;
+  }
+  // No session — use pending breakpoint API
+  const res = await authFetch('/api/debug/breakpoint/pending', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ filePath: path, line })
+  });
+  const data = await res.json();
+  if (data && data.pending) ingestBreakpoints(data.pending, true);
   renderBreakpoints();
   return data;
 }
 
-function ingestBreakpoints(list) {
+function ingestBreakpoints(list, isPending = false) {
+  if (isPending) {
+    for (const bp of list) {
+      if (bp.id) pendingBpIds.add(bp.id);
+    }
+  }
   breakpointsByFile.clear();
   for (const bp of list) {
     if (!bp.filePath) continue;
@@ -238,8 +298,10 @@ export function handleDebugEvent(data) {
     activeSessionId = null;
     sessionStatus = '';
     breakpointsByFile.clear();
+    pendingBpIds.clear();
     renderBreakpoints();
     updateToolbar();
+    loadPendingBreakpoints();
   }
 }
 
@@ -250,18 +312,18 @@ function renderBreakpoints() {
   if (!$viewer) return;
   $viewer.querySelectorAll('.bp-marker').forEach(el => el.remove());
   $viewer.querySelectorAll('.code-line.bp-hit').forEach(el => el.classList.remove('bp-hit'));
-  if (!activeSessionId) return;
   import('./tabs.js').then(tabs => {
     const path = tabs.state.activeTab;
     if (!path) return;
     const fileMap = breakpointsByFile.get(path);
     if (!fileMap) return;
-    for (const line of fileMap.keys()) {
+    for (const [line, bpId] of fileMap.entries()) {
       const el = $viewer.querySelector('.code-line[data-line="' + line + '"]');
       if (!el) continue;
       const marker = document.createElement('span');
-      marker.className = 'bp-marker';
-      marker.title = 'Breakpoint — click to remove';
+      const isPending = pendingBpIds.has(bpId);
+      marker.className = 'bp-marker' + (isPending ? ' pending' : '');
+      marker.title = isPending ? 'Pending breakpoint — click to remove' : 'Breakpoint — click to remove';
       marker.addEventListener('click', (e) => { e.stopPropagation(); toggleBreakpointAt(path, line); });
       const num = el.querySelector('.line-num');
       if (num) num.before(marker); else el.prepend(marker);
@@ -322,12 +384,54 @@ function initDebugSetup() {
     const $panel = document.getElementById('debug-panel');
     if ($panel) $panel.classList.toggle('open');
   });
+  
+  // Configuration dropdown
+  const configSelect = document.getElementById('dbg-config-select');
+  if (configSelect) {
+    configSelect.addEventListener('change', () => {
+      selectedConfigId = configSelect.value || null;
+      loadConfigIntoForm();
+    });
+  }
+  
+  // Edit configuration button
+  const editBtn = document.getElementById('dbg-config-edit-btn');
+  if (editBtn) {
+    editBtn.addEventListener('click', () => openConfigEditor(selectedConfigId));
+  }
+  
+  // New configuration button
+  const newBtn = document.getElementById('dbg-config-new-btn');
+  if (newBtn) {
+    newBtn.addEventListener('click', () => openConfigEditor(null));
+  }
+  
   authFetch('/api/settings').then(r => r.json()).then(s => {
     const hostEl = document.getElementById('dbg-host');
     const portEl = document.getElementById('dbg-port');
     if (hostEl && s['debug.attach.host']) hostEl.value = s['debug.attach.host'];
     if (portEl && s['debug.attach.port']) portEl.value = s['debug.attach.port'];
   }).catch(() => {});
+  syncModeFields();
+}
+
+/** Load selected configuration into the form fields. */
+function loadConfigIntoForm() {
+  const config = getSelectedConfig();
+  if (!config) return;
+  
+  const langEl = document.getElementById('dbg-lang');
+  const modeEl = document.getElementById('dbg-mode');
+  const targetEl = document.getElementById('dbg-target');
+  const hostEl = document.getElementById('dbg-host');
+  const portEl = document.getElementById('dbg-port');
+  
+  if (langEl) langEl.value = config.language;
+  if (modeEl) modeEl.value = config.mode;
+  if (targetEl) targetEl.value = config.target;
+  if (hostEl) hostEl.value = config.host;
+  if (portEl) portEl.value = config.port;
+  
   syncModeFields();
 }
 
@@ -369,15 +473,30 @@ async function submitSetup() {
   }
 }
 
+/** Load pending breakpoints from server and render them. */
+async function loadPendingBreakpoints() {
+  try {
+    const res = await authFetch('/api/debug/breakpoint/pending');
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.pending) {
+        ingestBreakpoints(data.pending, true);
+        renderBreakpoints();
+      }
+    }
+  } catch (err) { console.error('[debug] failed to load pending breakpoints:', err); }
+}
+
 /* ── Init ──────────────────────────────────────────────── */
 
 export function initDebug() {
   initDebugSetup();
   buildDebugPanel();
+  loadConfigs();
+  loadPendingBreakpoints();
 
-  // Line-number click toggles breakpoint when a session is active.
+  // Line-number click toggles breakpoint (works with or without a session).
   document.getElementById('code-viewer').addEventListener('click', (e) => {
-    if (!activeSessionId) return;
     const num = e.target.closest('.line-num');
     if (!num) return;
     const lineEl = num.closest('.code-line');
@@ -391,6 +510,115 @@ export function initDebug() {
   // Re-render gutter markers when the active tab changes.
   window.addEventListener('jolt:tab-changed', renderBreakpoints);
   updateToolbar();
+}
+
+/** Open the configuration editor popup. */
+function openConfigEditor(configId = null) {
+  const config = configId ? debugConfigs.find(c => c.id === configId) : null;
+  const modal = document.createElement('div');
+  modal.className = 'debug-config-modal';
+  modal.innerHTML = `
+    <div class="debug-config-dialog">
+      <h3>${config ? 'Edit' : 'New'} Debug Configuration</h3>
+      <div class="setting-row">
+        <label>Name</label>
+        <input type="text" id="cfg-name" value="${config ? config.name : ''}">
+      </div>
+      <div class="setting-row">
+        <label>Language</label>
+        <select id="cfg-lang">
+          <option value="java" ${config?.language === 'java' ? 'selected' : ''}>Java</option>
+          <option value="cpp" ${config?.language === 'cpp' ? 'selected' : ''}>C/C++</option>
+        </select>
+      </div>
+      <div class="setting-row">
+        <label>Mode</label>
+        <select id="cfg-mode">
+          <option value="launch" ${config?.mode === 'launch' ? 'selected' : ''}>Launch</option>
+          <option value="attach" ${config?.mode === 'attach' ? 'selected' : ''}>Attach</option>
+        </select>
+      </div>
+      <div class="setting-row" id="cfg-target-row">
+        <label>Target</label>
+        <input type="text" id="cfg-target" value="${config?.target || ''}">
+      </div>
+      <div class="setting-row" id="cfg-host-row" style="display:none">
+        <label>Host</label>
+        <input type="text" id="cfg-host" value="${config?.host || 'localhost'}">
+      </div>
+      <div class="setting-row" id="cfg-port-row" style="display:none">
+        <label>Port</label>
+        <input type="number" id="cfg-port" value="${config?.port || 5005}">
+      </div>
+      <div class="debug-config-actions">
+        <button id="cfg-save">Save</button>
+        <button id="cfg-cancel">Cancel</button>
+        ${config ? '<button id="cfg-delete">Delete</button>' : ''}
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+
+  const modeSelect = modal.querySelector('#cfg-mode');
+  const targetRow = modal.querySelector('#cfg-target-row');
+  const hostRow = modal.querySelector('#cfg-host-row');
+  const portRow = modal.querySelector('#cfg-port-row');
+
+  function syncModeFields() {
+    const isAttach = modeSelect.value === 'attach';
+    targetRow.style.display = isAttach ? 'none' : '';
+    hostRow.style.display = isAttach ? '' : 'none';
+    portRow.style.display = isAttach ? '' : 'none';
+  }
+  modeSelect.addEventListener('change', syncModeFields);
+  syncModeFields();
+
+  modal.querySelector('#cfg-cancel').addEventListener('click', () => modal.remove());
+  modal.querySelector('#cfg-save').addEventListener('click', async () => {
+    const name = modal.querySelector('#cfg-name').value.trim();
+    if (!name) { alert('Name is required'); return; }
+    
+    const configData = {
+      id: config?.id || crypto.randomUUID(),
+      name,
+      language: modal.querySelector('#cfg-lang').value,
+      mode: modal.querySelector('#cfg-mode').value,
+      target: modal.querySelector('#cfg-target').value.trim(),
+      host: modal.querySelector('#cfg-host').value.trim(),
+      port: Number(modal.querySelector('#cfg-port').value) || 5005,
+      args: config?.args || []
+    };
+
+    try {
+      await authFetch('/api/debug/configs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(configData)
+      });
+      await loadConfigs();
+      selectedConfigId = configData.id;
+      updateConfigDropdown();
+      modal.remove();
+    } catch (err) {
+      console.error('[debug] failed to save config:', err);
+      alert('Failed to save configuration');
+    }
+  });
+
+  if (config) {
+    modal.querySelector('#cfg-delete').addEventListener('click', async () => {
+      if (!confirm('Delete this configuration?')) return;
+      try {
+        await authFetch(`/api/debug/configs/${config.id}`, { method: 'DELETE' });
+        await loadConfigs();
+        if (selectedConfigId === config.id) selectedConfigId = null;
+        updateConfigDropdown();
+        modal.remove();
+      } catch (err) {
+        console.error('[debug] failed to delete config:', err);
+      }
+    });
+  }
 }
 
 function buildDebugPanel() {

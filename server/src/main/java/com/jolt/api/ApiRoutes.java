@@ -18,6 +18,7 @@
 
 package com.jolt.api;
 
+import com.jolt.debug.Breakpoint;
 import com.jolt.debug.DebugManager;
 import com.jolt.debug.DebugSession;
 import com.jolt.git.BlameService;
@@ -64,10 +65,12 @@ public class ApiRoutes {
   private final RecentFilesService recentSvc;
   private final ToolDetector toolDetector = new ToolDetector();
   private DebugManager debugMgr; // nullable — set via setDebugManager()
+  private com.jolt.debug.DebugConfigService configSvc; // nullable — set via setDebugConfigService()
   private com.jolt.lint.LintService lintSvc; // lazy-init
   private WsHub wsHub; // nullable — set via setWsHub()
 
   public void setDebugManager(DebugManager mgr) { this.debugMgr = mgr; }
+  public void setDebugConfigService(com.jolt.debug.DebugConfigService svc) { this.configSvc = svc; }
 
   public void setLintService(com.jolt.lint.LintService svc) { this.lintSvc = svc; }
 
@@ -1203,13 +1206,20 @@ public class ApiRoutes {
       int line = ((Number) body.getOrDefault("line", 0)).intValue();
 
       DebugSession session = debugMgr.getSession(sessionId);
-      if (session == null) { ctx.status(404).json(Map.of("error", "Session not found")); return; }
+      if (session == null) {
+        // Session is dead or doesn't exist - add as pending breakpoint instead
+        Breakpoint bp = debugMgr.addPendingBreakpoint(filePath, line);
+        ctx.json(Map.of("ok", true, "breakpoint", bp, "pending", debugMgr.pendingBreakpoints()));
+        return;
+      }
 
       try {
         boolean ok = session.setBreakpoint(filePath, line);
         ctx.json(Map.of("ok", ok, "breakpoints", session.breakpoints()));
       } catch (Exception e) {
-        ApiError.internal(ctx, e);
+        // Backend failed - add as pending breakpoint
+        Breakpoint bp = debugMgr.addPendingBreakpoint(filePath, line);
+        ctx.json(Map.of("ok", true, "breakpoint", bp, "pending", debugMgr.pendingBreakpoints()));
       }
     });
 
@@ -1229,6 +1239,39 @@ public class ApiRoutes {
       } catch (Exception e) {
         ApiError.internal(ctx, e);
       }
+    });
+
+    // ─── Pending breakpoints (set before session exists) ─────────
+
+    routes.post("/api/debug/breakpoint/pending", ctx -> {
+      if (debugMgr == null) { ApiError.unavailable(ctx, "Debug"); return; }
+
+      Map<String, Object> body = ctx.bodyAsClass(Map.class);
+      String filePath = body.getOrDefault("filePath", "").toString();
+      int line = ((Number) body.getOrDefault("line", 0)).intValue();
+
+      if (filePath.isBlank() || line <= 0) {
+        ctx.status(400).json(Map.of("error", "filePath and line are required"));
+        return;
+      }
+
+      Breakpoint bp = debugMgr.addPendingBreakpoint(filePath, line);
+      ctx.json(Map.of("ok", true, "breakpoint", bp, "pending", debugMgr.pendingBreakpoints()));
+    });
+
+    routes.post("/api/debug/breakpoint/pending/remove", ctx -> {
+      if (debugMgr == null) { ApiError.unavailable(ctx, "Debug"); return; }
+
+      Map<String, Object> body = ctx.bodyAsClass(Map.class);
+      String bpId = body.getOrDefault("id", "").toString();
+
+      boolean removed = debugMgr.removePendingBreakpoint(bpId);
+      ctx.json(Map.of("ok", removed, "pending", debugMgr.pendingBreakpoints()));
+    });
+
+    routes.get("/api/debug/breakpoint/pending", ctx -> {
+      if (debugMgr == null) { ApiError.unavailable(ctx, "Debug"); return; }
+      ctx.json(Map.of("pending", debugMgr.pendingBreakpoints()));
     });
 
     routes.post("/api/debug/step", ctx -> {
@@ -1349,6 +1392,39 @@ public class ApiRoutes {
       String sessionId = ctx.bodyAsClass(Map.class).getOrDefault("sessionId", "").toString();
       debugMgr.stopSession(sessionId);
       ctx.json(Map.of("ok", true));
+    });
+
+    // ─── Debug configurations ───────────────────────────────────
+
+    routes.get("/api/debug/configs", ctx -> {
+      if (configSvc == null) { ApiError.unavailable(ctx, "Debug configs"); return; }
+      ctx.json(configSvc.list());
+    });
+
+    routes.get("/api/debug/configs/{id}", ctx -> {
+      if (configSvc == null) { ApiError.unavailable(ctx, "Debug configs"); return; }
+      String id = ctx.pathParam("id");
+      var config = configSvc.get(id);
+      if (config == null) { ctx.status(404).json(Map.of("error", "Config not found")); return; }
+      ctx.json(config);
+    });
+
+    routes.post("/api/debug/configs", ctx -> {
+      if (configSvc == null) { ApiError.unavailable(ctx, "Debug configs"); return; }
+      try {
+        var config = ctx.bodyAsClass(com.jolt.debug.DebugConfigService.DebugConfig.class);
+        var saved = configSvc.save(config);
+        ctx.json(saved);
+      } catch (Exception e) {
+        ApiError.internal(ctx, e);
+      }
+    });
+
+    routes.delete("/api/debug/configs/{id}", ctx -> {
+      if (configSvc == null) { ApiError.unavailable(ctx, "Debug configs"); return; }
+      String id = ctx.pathParam("id");
+      boolean deleted = configSvc.delete(id);
+      ctx.json(Map.of("ok", deleted));
     });
   }
 

@@ -114,6 +114,12 @@ public class DebugSession {
   public String currentThread() { return backend.currentThread(); }
   public List<Breakpoint> breakpoints() { return List.copyOf(breakpoints); }
 
+  /** Check if the backend is alive and responsive. */
+  public boolean isAlive() {
+    String status = backend.status();
+    return !"terminated".equals(status);
+  }
+
   /** Build a JSON-serialisable state map for the REST API. */
   public Map<String, Object> stateMap() {
     Map<String, Object> map = new LinkedHashMap<>();
