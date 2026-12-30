@@ -69,17 +69,6 @@ public class JdbDebugger implements DebuggerBackend {
   /** Location of a temporary breakpoint used to implement step-out; cleared when hit. */
   private volatile String pendingStepOutLocation;
 
-  /**
-   * Breakpoint commands JDB answered with "Deferring breakpoint ...", meaning the
-   * target class was not loaded when the request was made. JDB only re-resolves a
-   * deferred request on a class-load event, which can silently never arrive for an
-   * attach target, so each deferred command is re-issued once after a short delay.
-   */
-  private final Set<String> deferredBreakpointCommands = ConcurrentHashMap.newKeySet();
-
-  /** Delay before re-issuing a deferred breakpoint, in milliseconds. */
-  protected long deferredRetryMs = 1500;
-
   private volatile Consumer<DebugEvent> eventCallback;
   private Thread readerThread;
 
@@ -124,6 +113,16 @@ public class JdbDebugger implements DebuggerBackend {
     // Give JDB a moment to connect and show the initial prompt
     Thread.sleep(500);
 
+    // If JDB exited (e.g. the target died before the agent came up), report it
+    // clearly instead of failing later with a generic I/O error.
+    if (!isJdbAlive()) {
+      String targetExited = (targetProcess != null && !targetProcess.isAlive())
+          ? " (target process exited)" : "";
+      throw new DebuggeeUnavailableException(
+          "Debuggee failed to start — the debugger could not connect to the target JVM"
+              + targetExited);
+    }
+
     status.set("paused"); // suspended on start
   }
 
@@ -133,9 +132,23 @@ public class JdbDebugger implements DebuggerBackend {
     // Connect JDB to an already-running JVM; no target process is spawned.
     spawnJdb(socketConnector(host, port));
     Thread.sleep(500);
+    // If JDB exited (e.g. nothing listening on the JDWP port), report it clearly
+    // instead of letting a later command fail with a generic I/O error.
+    if (!isJdbAlive()) {
+      throw new DebuggeeUnavailableException(
+          "Could not connect to debuggee at " + host + ":" + port
+              + " — is it running with a JDWP agent listening on that port?");
+    }
     // JDB suspends the target VM on attach; resume it so breakpoints can be hit.
     log.info("[JDB] Sending 'cont' to resume suspended JVM");
-    List<String> resp = sendCommand("cont");
+    List<String> resp;
+    try {
+      resp = sendCommand("cont");
+    } catch (IOException e) {
+      throw new DebuggeeUnavailableException(
+          "Could not connect to debuggee at " + host + ":" + port
+              + " — the debugger could not talk to the target (" + e.getMessage() + ")", e);
+    }
     log.info("[JDB] 'cont' acknowledged with {} response line(s)", resp.size());
     status.set("running");
     log.info("[JDB] Attach complete, status=running");
@@ -324,16 +337,33 @@ public class JdbDebugger implements DebuggerBackend {
       String low = r.toLowerCase();
       // JDB confirms a breakpoint with "Breakpoint set at ...", "Added breakpoint ...",
       // or — when the class is not loaded yet — "Deferring breakpoint X:Y. It will be
-      // set after the class is loaded." All three mean the breakpoint was accepted.
+      // set after the class is loaded."
       if (low.contains("breakpoint set") || low.contains("set breakpoint")
-          || low.contains("added") || low.contains("deferring")) {
+          || low.contains("added")) {
         String bpId = "bp-" + (++bpCounter);
         breakpoints.put(bpId, cmd);
         log.info("[JDB] Breakpoint {} set ok: {}", bpId, r);
-        if (low.contains("deferring")) {
-          scheduleDeferredRetry(cmd);
-        }
         return true;
+      }
+      if (low.contains("deferring")) {
+        // JDB could not resolve the source line — typically because the class is
+        // already loaded (attach mode), so it defers the request forever and it
+        // never fires. Fall back to a method-level breakpoint, which resolves
+        // against loaded classes and fires reliably at method entry.
+        String methodCmd = methodBreakpointCommand(filePath, line);
+        if (methodCmd != null && tryMethodBreakpoint(methodCmd)) {
+          String bpId = "bp-" + (++bpCounter);
+          breakpoints.put(bpId, methodCmd);
+          log.info("[JDB] Breakpoint {} set via method fallback: {}", bpId, methodCmd);
+          return true;
+        }
+        // No usable method fallback. In attach mode JDB only sets a deferred line
+        // breakpoint once the class loads — which already happened — so it will
+        // never fire. Report failure rather than arming a silent, dead gutter
+        // marker the user believes is live.
+        log.warn("[JDB] Breakpoint at {}:{} cannot be armed: line deferred and no "
+            + "enclosing method resolved: {}", filePath, line, r);
+        return false;
       }
       if (low.contains("error") || low.contains("not found") || low.contains("unable to")
           || low.contains("no such") || low.contains("cannot")) {
@@ -346,36 +376,35 @@ public class JdbDebugger implements DebuggerBackend {
   }
 
   /**
-   * Re-issue a breakpoint JDB deferred once the target has had time to load the
-   * class. JDB resolves deferred breakpoints only on class-load events; for an
-   * attach target the request can otherwise sit deferred forever and never fire.
+   * Build a {@code stop in Class.method} command for the method containing the given
+   * source line, or {@code null} if no enclosing method can be resolved. The source
+   * file is interpreted relative to {@code workingDir} unless it is already absolute.
    */
-  private void scheduleDeferredRetry(String cmd) {
-    if (!deferredBreakpointCommands.add(cmd)) {
-      return; // already scheduled
+  private String methodBreakpointCommand(String filePath, int line) {
+    File f = new File(filePath);
+    if (!f.isAbsolute()) {
+      f = new File(workingDir, filePath);
     }
-    Thread t = new Thread(() -> {
-      try {
-        Thread.sleep(deferredRetryMs);
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        return;
+    String name = JavaMethodResolver.resolveMethod(f, line);
+    if (name == null) {
+      log.info("[JDB] No enclosing method resolved for {}:{} — method fallback unavailable",
+          filePath, line);
+      return null;
+    }
+    return "stop in " + name;
+  }
+
+  /** Send a method-level breakpoint command; true if JDB accepted it (not deferred/errored). */
+  private boolean tryMethodBreakpoint(String cmd) throws Exception {
+    List<String> resp = sendCommand(cmd);
+    for (String r : resp) {
+      String low = r.toLowerCase();
+      if (low.contains("breakpoint set") || low.contains("set breakpoint")
+          || low.contains("added")) {
+        return true;
       }
-      if (!deferredBreakpointCommands.remove(cmd)) {
-        return;
-      }
-      if (!isJdbAlive()) {
-        return;
-      }
-      try {
-        List<String> resp = sendCommand(cmd);
-        log.info("[JDB] Re-issued deferred breakpoint '{}': {}", cmd, resp);
-      } catch (Exception e) {
-        log.warn("[JDB] Failed to re-issue deferred breakpoint '{}': {}", cmd, e.getMessage());
-      }
-    }, "jdb-bp-retry");
-    t.setDaemon(true);
-    t.start();
+    }
+    return false;
   }
 
   /** Whether the JDB subprocess is still running. */
@@ -387,10 +416,22 @@ public class JdbDebugger implements DebuggerBackend {
   public void removeBreakpoint(String backendId) throws Exception {
     String cmd = breakpoints.remove(backendId);
     if (cmd != null) {
-      deferredBreakpointCommands.remove(cmd); // cancel any pending deferred re-issue
-      String location = cmd.replace("stop at ", "").trim();
-      sendCommand("clear " + location);
+      String location = stripStopPrefix(cmd);
+      if (location != null) {
+        sendCommand("clear " + location);
+      }
     }
+  }
+
+  /** Strip the leading {@code stop at }/{@code stop in } prefix, returning the location. */
+  private static String stripStopPrefix(String cmd) {
+    if (cmd.startsWith("stop at ")) {
+      return cmd.substring("stop at ".length()).trim();
+    }
+    if (cmd.startsWith("stop in ")) {
+      return cmd.substring("stop in ".length()).trim();
+    }
+    return null;
   }
 
   // ─── Stepping ─────────────────────────────────────────────────

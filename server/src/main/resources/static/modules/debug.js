@@ -158,7 +158,12 @@ export async function toggleBreakpointAt(path, line) {
   }
   if (activeSessionId) {
     const data = await postDebug('/api/debug/breakpoint', { filePath: path, line });
-    if (data && data.breakpoints) ingestBreakpoints(data.breakpoints);
+    if (data && data.breakpoints) {
+      ingestBreakpoints(data.breakpoints);
+    } else if (data && data.pending) {
+      // Session was null or backend failed — breakpoint added as pending
+      ingestBreakpoints(data.pending, true);
+    }
     renderBreakpoints();
     return data;
   }

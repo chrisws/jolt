@@ -100,7 +100,10 @@ public class WsHub {
             sessionStates.put(sessionObj, new SessionState(System.currentTimeMillis(), new ArrayDeque<>()));
           }
         } catch (Exception e) {
-          log.debug("Could not extract WS session: {}", e.getMessage());
+          log.warn("Could not extract WS session handle: {}", e.getMessage());
+        }
+        if (sessions.isEmpty()) {
+          log.warn("WS client connected but registry is empty — broadcasts will be dropped");
         }
         log.info("WS client connected (total={})", connectionCount.get());
       });
@@ -285,25 +288,37 @@ public class WsHub {
     }
   }
 
-  /** Try to extract the underlying Jetty session from a context object via common accessor patterns. */
+  /**
+   * Resolve a sendable client handle from a context object.
+   *
+   * <p>Javalin 6/7 exposes {@code WsContext.session} as a public field rather than an
+   * accessor, and {@code WsContext} itself implements {@code send(String)} — so the
+   * context is its own handle. Testing that first is essential: the legacy accessor
+   * patterns threw {@link NoSuchMethodException} on Javalin 7, which left the client
+   * registry empty and silently dropped every broadcast while still logging a
+   * successful connect.
+   *
+   * <p>A raw Jetty {@code Session} is never returned: it exposes {@code sendString},
+   * not {@code send(String)}, so it cannot be used for broadcast.
+   */
   private Object findSession(Object ctx) throws Exception {
-    // Pattern 1: ctx has .getSession() method
-    try { return ctx.getClass().getMethod("getSession").invoke(ctx); } catch (NoSuchMethodException ignored) {}
-    // Pattern 2: ctx has .session() method (Javalin 5 WsMessageContext)
-    try { return ctx.getClass().getMethod("session").invoke(ctx); } catch (NoSuchMethodException ignored) {}
-    // Pattern 3: ctx IS the session (has send/isOpen directly)
-    if (ctx.getClass().getMethod("isOpen") != null && ctx.getClass().getMethod("send", String.class) != null) {
-      return ctx;
-    }
-    // Pattern 4: field access — look for a 'session' or 'jettySession' field
+    if (isSendable(ctx)) return ctx;
     for (var f : ctx.getClass().getDeclaredFields()) {
       f.setAccessible(true);
       Object val = f.get(ctx);
-      if (val != null && val.getClass().getName().contains("Session")) {
-        return val;
-      }
+      if (val != null && isSendable(val)) return val;
     }
     return null;
+  }
+
+  /** Whether {@code obj} exposes {@code send(String)}, the method broadcast uses. */
+  private static boolean isSendable(Object obj) {
+    try {
+      obj.getClass().getMethod("send", String.class);
+      return true;
+    } catch (NoSuchMethodException e) {
+      return false;
+    }
   }
 
   // ─── Broadcast ─────────────────────────────────────────────────

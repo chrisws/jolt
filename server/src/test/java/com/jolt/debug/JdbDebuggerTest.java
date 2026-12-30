@@ -27,6 +27,7 @@ import java.io.StringReader;
 import java.io.StringWriter;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -88,22 +89,39 @@ class JdbDebuggerTest {
     assertTrue(jdb.setBreakpoint("Foo.java", 10));
   }
 
-  @Test void setBreakpointMatchesDeferringPhrasing() throws Exception {
+  @Test void setBreakpointFailsWhenDeferredAndNoMethodFallback() throws Exception {
+    // No source file exists, so the method fallback cannot resolve; a deferred
+    // line breakpoint that can never fire must be reported as failure.
     var jdb = new ResponseJdb(List.of(
         "main[1] main[1] Deferring breakpoint Debuggee.java:20., It will be set after the class is loaded."));
-    assertTrue(jdb.setBreakpoint("Debuggee.java", 20));
+    assertFalse(jdb.setBreakpoint("Debuggee.java", 20));
   }
 
-  @Test void deferredBreakpointIsReissuedAfterDelay() throws Exception {
-    var jdb = new DeferredRetryJdb();
-    assertTrue(jdb.setBreakpoint("Debuggee.java", 18));
-    // Poll until the retry thread has re-issued the deferred command.
-    long deadline = System.currentTimeMillis() + 5000;
-    while (System.currentTimeMillis() < deadline && jdb.commands.size() < 2) {
-      Thread.sleep(20);
-    }
-    assertEquals(List.of("stop at Debuggee.java:18", "stop at Debuggee.java:18"), jdb.commands,
-        "deferred breakpoint must be re-issued once after the delay");
+  @Test void deferredLineBreakpointFallsBackToEnclosingMethod() throws Exception {
+    Path dir = Files.createTempDirectory("jdb-fallback");
+    Path src = dir.resolve("Test.java");
+    Files.writeString(src,
+        "package com.example;\n"
+        + "public class Test {\n"
+        + "  public void hello() {\n"
+        + "    int x = 1;\n"
+        + "  }\n"
+        + "}\n");
+    var jdb = new MethodFallbackJdb(dir.toString());
+    assertTrue(jdb.setBreakpoint("Test.java", 4));
+    assertTrue(jdb.commands.contains("stop at Test.java:4"),
+        "the line breakpoint must be attempted first");
+    assertTrue(jdb.commands.contains("stop in com.example.Test.hello"),
+        "a deferred line breakpoint must fall back to the enclosing method");
+  }
+
+  @Test void deferredLineBreakpointFailsWhenNoMethodResolves() throws Exception {
+    // No source file exists, so the method fallback cannot resolve; the deferred
+    // line breakpoint can never fire, so it must be reported as failure.
+    var jdb = new MethodFallbackJdb("/no/such/dir");
+    assertFalse(jdb.setBreakpoint("Missing.java", 10));
+    assertTrue(jdb.commands.stream().noneMatch(c -> c.startsWith("stop in")),
+        "no method fallback command should be sent when the method cannot be resolved");
   }
 
   @Test void setBreakpointReturnsFalseOnError() throws Exception {
@@ -217,6 +235,14 @@ class JdbDebuggerTest {
         "no blind no-wait commands should be sent during attach");
   }
 
+  @Test void attachRemoteThrowsWhenDebuggeeUnreachable() {
+    var jdb = new UnreachableJdb();
+    DebuggeeUnavailableException e = assertThrows(DebuggeeUnavailableException.class,
+        () -> jdb.attachRemote("localhost", 5005));
+    assertTrue(e.getMessage().contains("localhost:5005"),
+        "message must name the unreachable target");
+  }
+
   // ─── DebugManager cwd → backend working directory ─────────────
 
   @Test void createBackendUsesCwdAsWorkingDir() throws Exception {
@@ -238,7 +264,7 @@ class JdbDebuggerTest {
   }
 
   private static String workingDirOf(Object backend) throws Exception {
-    Field wdField = JdbDebugger.class.getDeclaredField("workingDir");
+    Field wdField = backend.getClass().getDeclaredField("workingDir");
     wdField.setAccessible(true);
     return (String) wdField.get(backend);
   }
@@ -252,23 +278,27 @@ class JdbDebuggerTest {
     AttachTestJdb() { super(5005, "/tmp", "jdb"); }
 
     @Override protected void spawnJdb(String connector) {}
+    @Override protected boolean isJdbAlive() { return true; }
     @Override protected void sendCommandNoWait(String cmd) { commands.add(cmd); }
     @Override protected List<String> sendCommand(String cmd) { commands.add(cmd); return List.of(); }
   }
 
-  /** JdbDebugger with a short deferred-retry delay that records every command. */
-  static class DeferredRetryJdb extends JdbDebugger {
+  /**
+   * JdbDebugger that defers every {@code stop at} request (as an attach target would
+   * for an already-loaded class) but accepts {@code stop in} method breakpoints.
+   */
+  static class MethodFallbackJdb extends JdbDebugger {
     final List<String> commands = new ArrayList<>();
 
-    DeferredRetryJdb() {
-      super(5005, "/tmp", "jdb");
-      deferredRetryMs = 50;
-    }
+    MethodFallbackJdb(String workingDir) { super(5005, workingDir, "jdb"); }
 
     @Override protected List<String> sendCommand(String cmd) {
       commands.add(cmd);
-      return List.of("Deferring breakpoint " + cmd.replace("stop at ", "")
-          + ". It will be set after the class is loaded.");
+      if (cmd.startsWith("stop at ")) {
+        return List.of("Deferring breakpoint " + cmd.substring("stop at ".length())
+            + ". It will be set after the class is loaded.");
+      }
+      return List.of("Breakpoint set at " + cmd);
     }
 
     @Override protected void sendCommandNoWait(String cmd) {}
@@ -283,8 +313,17 @@ class JdbDebuggerTest {
     AckContJdb() { super(5005, "/tmp", "jdb"); }
 
     @Override protected void spawnJdb(String connector) {}
+    @Override protected boolean isJdbAlive() { return true; }
     @Override protected void sendCommandNoWait(String cmd) { noWaitCommands.add(cmd); }
     @Override protected List<String> sendCommand(String cmd) { ackedCommands.add(cmd); return List.of(); }
+  }
+
+  /** JdbDebugger whose JDB process never comes up (debuggee unreachable). */
+  static class UnreachableJdb extends JdbDebugger {
+    UnreachableJdb() { super(5005, "/tmp", "jdb"); }
+
+    @Override protected void spawnJdb(String connector) {}
+    @Override protected boolean isJdbAlive() { return false; }
   }
 
   /** JdbDebugger that records commands instead of doing I/O. */

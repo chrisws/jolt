@@ -84,19 +84,7 @@ public class DebugManager {
       } else if (pid > 0) {
         backend.attach(pid);
       } else {
-        // For launch mode, we need to start the target process
-        // Create a temporary session to call start(), then register it
-        DebugSession tempSession = new DebugSession(id, language.toLowerCase(), backend);
-        tempSession.start(target, args);
-        
-        // Connection successful - register the session
-        DebugSession session = new DebugSession(id, language.toLowerCase(), backend);
-        sessions.put(id, session);
-        
-        // Apply any breakpoints that were set before this session existed
-        applyPendingBreakpoints(session);
-        
-        return session;
+        backend.start(target, args);
       }
     } catch (Exception e) {
       // Connection failed - clean up backend and rethrow
@@ -104,7 +92,7 @@ public class DebugManager {
       throw e;
     }
 
-    // For attach modes (remote/pid), connection succeeded
+    // All modes connected or started successfully - register the session
     DebugSession session = new DebugSession(id, language.toLowerCase(), backend);
     sessions.put(id, session);
 
@@ -118,13 +106,21 @@ public class DebugManager {
    * Build the backend for a language, reading tool paths from settings. When
    * {@code cwd} is provided it becomes the debugger's working directory (and
    * source path); otherwise the project home directory is used.
+   *
+   * <p>For Java, the {@code debug.java.backend} setting selects the implementation:
+   * {@code jdi} (default) uses the in-process JDI backend ({@link JdiDebugger});
+   * {@code jdb} shells out to the JDK's {@code jdb} tool ({@link JdbDebugger}).
    */
   private DebuggerBackend createBackend(String language, String cwd) {
     String workDir = (cwd != null && !cwd.isBlank()) ? cwd : homeDir.toString();
     if ("java".equalsIgnoreCase(language)) {
       int port = portCounter.getAndIncrement();
-      String jdbPath = resolveSetting("debug.jdb.path", "jdb");
-      return new JdbDebugger(port, workDir, jdbPath);
+      String backend = resolveSetting("debug.java.backend", "jdi");
+      if ("jdb".equalsIgnoreCase(backend)) {
+        String jdbPath = resolveSetting("debug.jdb.path", "jdb");
+        return new JdbDebugger(port, workDir, jdbPath);
+      }
+      return new JdiDebugger(port, workDir);
     }
     if ("cpp".equalsIgnoreCase(language) || "c".equalsIgnoreCase(language)) {
       String gdbPath = resolveSetting("debug.gdb.path", "gdb");

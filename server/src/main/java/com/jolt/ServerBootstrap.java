@@ -68,7 +68,7 @@ public final class ServerBootstrap {
     // ─── Security headers ────────────────────────────────────
     app.unsafe.routes.before(ctx -> ctx.header("Content-Security-Policy",
         "default-src 'self'; script-src 'self' 'unsafe-inline'; "
-      + "style-src 'self' 'unsafe-inline'; connect-src 'self' ws://* wss://*; "
+      + "style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; "
       + "img-src 'self' data:; font-src 'self'"));
 
     // ─── Disable caching for static files (helps development) ─

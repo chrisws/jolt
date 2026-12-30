@@ -40,7 +40,7 @@
     "n_max": 3,
     "n_min": 1,
     "p_min": 0.0,
-    "pos_threshold": 0.4,
+    "pos_threshold": 0.35,
     "adaptive": true
   },
   "suffix": {

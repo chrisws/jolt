@@ -53,4 +53,14 @@ public record DebugEvent(
   public static DebugEvent output(String sid, String text) {
     return new DebugEvent(sid, "output", null, 0, null, Map.of("text", text));
   }
+
+  /**
+   * Return a copy of this event carrying a different session id. Backends emit
+   * events tagged with their own synthetic id (e.g. "jdi-5005"); the owning
+   * {@link DebugSession} re-stamps them with its real id so clients can match
+   * an event to the session they started.
+   */
+  public DebugEvent withSessionId(String newSessionId) {
+    return new DebugEvent(newSessionId, type, filePath, line, threadName, payload);
+  }
 }

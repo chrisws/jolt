@@ -225,6 +225,29 @@ export function initContextMenu() {
     $viewer.addEventListener('contextmenu', async (e) => {
       e.preventDefault();
 
+      // Right-click on a breakpoint marker → breakpoint-specific menu.
+      const bpMarker = e.target.closest('.bp-marker');
+      if (bpMarker) {
+        const bpLineEl = bpMarker.closest('.code-line');
+        const bpLine = bpLineEl ? Number(bpLineEl.dataset.line) : null;
+        const tabs = await import('./tabs.js');
+        const bpPath = tabs.state.activeTab;
+        const dbg = await import('./debug.js');
+        const bpItems = [];
+        if (bpPath && bpLine) {
+          bpItems.push({
+            label: 'Go to Breakpoint',
+            action: () => import('./file-viewer.js').then((m) => m.openAtLine(bpPath, bpLine)),
+          });
+          bpItems.push({
+            label: 'Remove Breakpoint',
+            action: () => dbg.toggleBreakpointAt(bpPath, bpLine),
+          });
+        }
+        showMenu(e.clientX, e.clientY, bpItems);
+        return;
+      }
+
       let target = null;
       let path = null;
       let line = null;

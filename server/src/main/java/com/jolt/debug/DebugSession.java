@@ -29,45 +29,42 @@ public class DebugSession {
   private final DebuggerBackend backend;
   private final List<Breakpoint> breakpoints = new CopyOnWriteArrayList<>();
 
+  private volatile java.util.function.Consumer<DebugEvent> eventCallback = e -> {};
+
   public DebugSession(String id, String language, DebuggerBackend backend) {
     this.id = id;
     this.language = language;
     this.backend = backend;
-
-    // Wire backend events to broadcast through the session's callback
-    this.backend.setEventCallback(event -> {
-      // Increment hit count on breakpoint hits
-      if ("breakpoint_hit".equals(event.type())) {
-        for (int i = 0; i < breakpoints.size(); i++) {
-          Breakpoint bp = breakpoints.get(i);
-          if (bp.line() == event.line() && bp.filePath().equals(event.filePath())) {
-            breakpoints.set(i, bp.incrementHit());
-            break;
-          }
-        }
-      }
-      eventCallback.accept(event);
-    });
+    backend.setEventCallback(this::forward);
   }
-
-  private volatile java.util.function.Consumer<DebugEvent> eventCallback = e -> {};
 
   /** Set the callback that receives all debug events (typically a WS broadcaster). */
   public void setEventCallback(java.util.function.Consumer<DebugEvent> cb) {
     this.eventCallback = cb;
-    // Re-wire the backend so it goes through our callback chain
-    this.backend.setEventCallback(event -> {
-      if ("breakpoint_hit".equals(event.type())) {
-        for (int i = 0; i < breakpoints.size(); i++) {
-          Breakpoint bp = breakpoints.get(i);
-          if (bp.line() == event.line() && bp.filePath().equals(event.filePath())) {
-            breakpoints.set(i, bp.incrementHit());
-            break;
-          }
-        }
+  }
+
+  /**
+   * Handle one backend event: count the hit, then forward it tagged with this
+   * session's id. Backends tag events with their own synthetic id (e.g.
+   * "jdi-5005"), which clients cannot match to a session, so re-stamping here is
+   * what makes breakpoint hits reach the UI.
+   */
+  private void forward(DebugEvent event) {
+    if ("breakpoint_hit".equals(event.type())) {
+      recordHit(event.filePath(), event.line());
+    }
+    eventCallback.accept(event.withSessionId(id));
+  }
+
+  /** Increment the hit count of the breakpoint matching file and line, if any. */
+  private void recordHit(String filePath, int line) {
+    for (int i = 0; i < breakpoints.size(); i++) {
+      Breakpoint bp = breakpoints.get(i);
+      if (bp.line() == line && filePath != null && filePath.equals(bp.filePath())) {
+        breakpoints.set(i, bp.incrementHit());
+        return;
       }
-      cb.accept(event);
-    });
+    }
   }
 
   // ─── Delegation to backend ────────────────────────────────────

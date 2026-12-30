@@ -131,6 +131,7 @@ public class SettingsService {
     defaults.put("debug.gdb.path", "gdb");         // path to GDB binary
     defaults.put("debug.gdb.mode", "launch");      // "launch" (Jolt spawns exe) | "attach" (client provides PID)
     defaults.put("debug.jdb.path", "jdb");         // path to JDB binary
+    defaults.put("debug.java.backend", "jdi");     // "jdi" (in-process JDI) | "jdb" (subprocess jdb tool)
     defaults.put("debug.defaultStepMode", "over"); // "over" | "into" | "out"
     defaults.put("debug.attach.host", "localhost"); // remote JVM host for attach mode
     defaults.put("debug.attach.port", 5005);        // remote JVM JDWP port for attach mode
@@ -149,7 +150,7 @@ public class SettingsService {
            "git.pollInterval",
            "tree.syncWithEditor",
            "debug.java.basePort", "debug.gdb.path", "debug.gdb.mode",
-           "debug.jdb.path", "debug.defaultStepMode",
+           "debug.jdb.path", "debug.java.backend", "debug.defaultStepMode",
            "debug.attach.host", "debug.attach.port", "debug.attach.password" -> true;
       default -> false;
     };

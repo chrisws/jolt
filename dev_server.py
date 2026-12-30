@@ -75,7 +75,7 @@ class DevServer:
             return web.Response(
                 body=idx.read_bytes(),
                 content_type="text/html",
-                headers={"Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://* wss://*; img-src 'self' data:; font-src 'self'"}
+                headers={"Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self' data:; font-src 'self'"}
             )
         return web.Response(status=404, text="Not found")
 

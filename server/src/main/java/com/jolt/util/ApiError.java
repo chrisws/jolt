@@ -56,6 +56,16 @@ public final class ApiError {
     send(ctx, 503, "UNAVAILABLE", what + " not available");
   }
 
+  /** 502 Bad Gateway — an upstream dependency (e.g. the debuggee) is unreachable. */
+  public static void badGateway(Context ctx, String message) {
+    send(ctx, 502, "BAD_GATEWAY", message);
+  }
+
+  /** 502 Bad Gateway with optional details. */
+  public static void badGateway(Context ctx, String message, String details) {
+    send(ctx, 502, "BAD_GATEWAY", message, details);
+  }
+
   /** 413 Payload Too Large. */
   public static void tooLarge(Context ctx, String what) {
     send(ctx, 413, "TOO_LARGE", what + " exceeds size limit");

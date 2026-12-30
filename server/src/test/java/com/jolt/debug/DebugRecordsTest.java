@@ -158,6 +158,55 @@ class DebugRecordsTest {
     assertEquals("paused", received.get(0).type());
   }
 
+  /**
+   * A breakpoint hit must both bump the tracked hit count and reach the callback —
+   * the callback is what the WebSocket broadcaster is wired to, so a hit that is
+   * swallowed here never reaches the UI.
+   */
+  @Test void sessionBreakpointHitForwardsAndIncrements() {
+    var mock = new MockBackend();
+    var session = new DebugSession("test-id", "java", mock);
+
+    final List<DebugEvent> received = new java.util.concurrent.CopyOnWriteArrayList<>();
+    session.setEventCallback(received::add);
+
+    try {
+      session.setBreakpoint("src/Foo.java", 42);
+    } catch (Exception ignored) {
+    }
+    assertEquals(1, session.breakpoints().size());
+
+    mock.triggerEvent(DebugEvent.breakpointHit("test-id", "src/Foo.java", 42, "main"));
+
+    assertEquals(1, received.size());
+    assertEquals("breakpoint_hit", received.get(0).type());
+    assertEquals(1, session.breakpoints().get(0).hitCount());
+
+    mock.triggerEvent(DebugEvent.breakpointHit("test-id", "src/Foo.java", 42, "main"));
+
+    assertEquals(2, received.size());
+    assertEquals(2, session.breakpoints().get(0).hitCount());
+  }
+
+  /** A hit on an untracked line must still forward, without corrupting other counts. */
+  @Test void sessionBreakpointHitOnUntrackedLineStillForwards() {
+    var mock = new MockBackend();
+    var session = new DebugSession("test-id", "java", mock);
+
+    final List<DebugEvent> received = new java.util.concurrent.CopyOnWriteArrayList<>();
+    session.setEventCallback(received::add);
+
+    try {
+      session.setBreakpoint("src/Foo.java", 42);
+    } catch (Exception ignored) {
+    }
+
+    mock.triggerEvent(DebugEvent.breakpointHit("test-id", "src/Other.java", 7, "main"));
+
+    assertEquals(1, received.size());
+    assertEquals(0, session.breakpoints().get(0).hitCount());
+  }
+
   @Test void sessionCloseDelegatesToBackend() {
     var mock = new MockBackend();
     var session = new DebugSession("test-id", "java", mock);
@@ -165,6 +214,39 @@ class DebugRecordsTest {
     session.close();
 
     assertTrue(mock.closed);
+  }
+
+  /**
+   * Backends tag events with their own synthetic id ("jdi-5005"), which the UI
+   * cannot match to the session it started. The session must re-stamp them.
+   */
+  @Test void sessionForwardsEventStampedWithSessionId() {
+    var mock = new MockBackend();
+    var session = new DebugSession("real-uuid", "java", mock);
+
+    final List<DebugEvent> received = new java.util.concurrent.CopyOnWriteArrayList<>();
+    session.setEventCallback(received::add);
+
+    mock.triggerEvent(DebugEvent.breakpointHit("jdi-5005", "src/Foo.java", 42, "main"));
+
+    assertEquals(1, received.size());
+    assertEquals("real-uuid", received.get(0).sessionId());
+    assertEquals("breakpoint_hit", received.get(0).type());
+    assertEquals("src/Foo.java", received.get(0).filePath());
+    assertEquals(42, received.get(0).line());
+  }
+
+  /** Re-stamping must not disturb the payload, thread, or line of the event. */
+  @Test void debugEventWithSessionIdPreservesOtherFields() {
+    var event = DebugEvent.output("jdi-5005", "hello");
+
+    var restamped = event.withSessionId("real-uuid");
+
+    assertEquals("real-uuid", restamped.sessionId());
+    assertEquals("output", restamped.type());
+    assertEquals(0, restamped.line());
+    assertEquals("hello", restamped.payload().get("text"));
+    assertEquals("jdi-5005", event.sessionId(), "original event must be unchanged");
   }
 
   // ─── DebugManager ─────────────────────────────────────────────

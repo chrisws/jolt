@@ -20,6 +20,7 @@ package com.jolt.api;
 
 import com.jolt.debug.Breakpoint;
 import com.jolt.debug.DebugManager;
+import com.jolt.debug.DebuggeeUnavailableException;
 import com.jolt.debug.DebugSession;
 import com.jolt.git.BlameService;
 import com.jolt.git.GitService;
@@ -1187,12 +1188,40 @@ public class ApiRoutes {
 
       try {
         DebugSession session = debugMgr.startSession(language, target, args, pid, host, port, cwd);
+        // Push debug events (breakpoint hits, step completions, termination) to
+        // connected UI clients over the WebSocket. Without this the session's
+        // event callback stays a no-op and the UI never learns the debuggee stopped.
+        if (wsHub != null) {
+          session.setEventCallback(wsHub::broadcastDebugEvent);
+        }
         ctx.json(session.stateMap());
       } catch (Exception e) {
-        log.error("Debug start failed: {}", e.getMessage(), e);
-        ApiError.internal(ctx, e);
+        if (isDebuggeeUnavailable(e)) {
+          // The debuggee isn't running/listening (attach) or couldn't start (launch).
+          // Surface a clear 502 instead of a generic 500 so the UI can explain it.
+          String message = attachMode
+              ? "Could not connect to debuggee at " + host + ":" + port
+              : "Debuggee failed to start";
+          ApiError.badGateway(ctx, message, e.getMessage());
+        } else {
+          log.error("Debug start failed: {}", e.getMessage(), e);
+          ApiError.internal(ctx, e);
+        }
       }
     });
+  }
+
+  /** Whether a failure indicates the debuggee is unreachable (mapped to 502). */
+  private static boolean isDebuggeeUnavailable(Throwable e) {
+    for (Throwable t = e; t != null; t = t.getCause()) {
+      if (t instanceof DebuggeeUnavailableException) {
+        return true;
+      }
+      if (t.getCause() == t) {
+        break; // guard against a self-referential cause chain
+      }
+    }
+    return false;
   }
 
   private void registerDebugControlRoutes(Javalin app) {
@@ -1206,8 +1235,10 @@ public class ApiRoutes {
       String filePath = body.getOrDefault("filePath", "").toString();
       int line = ((Number) body.getOrDefault("line", 0)).intValue();
 
+      log.debug("[BREAKPOINT] Setting breakpoint at {}:{} for session {}", filePath, line, sessionId);
       DebugSession session = debugMgr.getSession(sessionId);
       if (session == null) {
+        log.warn("[BREAKPOINT] Session {} not found - adding as pending", sessionId);
         // Session is dead or doesn't exist - add as pending breakpoint instead
         Breakpoint bp = debugMgr.addPendingBreakpoint(filePath, line);
         ctx.json(Map.of("ok", true, "breakpoint", bp, "pending", debugMgr.pendingBreakpoints()));
@@ -1215,9 +1246,12 @@ public class ApiRoutes {
       }
 
       try {
+        log.debug("[BREAKPOINT] Session found, calling setBreakpoint");
         boolean ok = session.setBreakpoint(filePath, line);
+        log.debug("[BREAKPOINT] setBreakpoint returned {}, {} breakpoints in session", ok, session.breakpoints().size());
         ctx.json(Map.of("ok", ok, "breakpoints", session.breakpoints()));
       } catch (Exception e) {
+        log.error("[BREAKPOINT] setBreakpoint failed", e);
         // Backend failed - add as pending breakpoint
         Breakpoint bp = debugMgr.addPendingBreakpoint(filePath, line);
         ctx.json(Map.of("ok", true, "breakpoint", bp, "pending", debugMgr.pendingBreakpoints()));
