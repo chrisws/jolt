@@ -37,6 +37,7 @@ function updateConfigDropdown() {
     select.appendChild(opt);
   }
   if (selectedConfigId) select.value = selectedConfigId;
+  renderConfigBreakpoints();
 }
 
 /** Get the currently selected configuration. */
@@ -134,8 +135,8 @@ export function toggleBreakpoint() {
   });
 }
 
-/** Toggle a breakpoint at an explicit (path, line). */
-export async function toggleBreakpointAt(path, line) {
+/** Toggle a breakpoint at an explicit (path, line); see the exported wrapper below. */
+async function toggleBreakpointAtRaw(path, line) {
   const fileMap = breakpointsByFile.get(path);
   if (fileMap && fileMap.has(line)) {
     const bpId = fileMap.get(line);
@@ -177,6 +178,35 @@ export async function toggleBreakpointAt(path, line) {
   if (data && data.pending) ingestBreakpoints(data.pending, true);
   renderBreakpoints();
   return data;
+}
+
+/** Toggle a breakpoint, then mirror the result into the active configuration. */
+export async function toggleBreakpointAt(path, line) {
+  const result = await toggleBreakpointAtRaw(path, line);
+  await syncConfigBreakpoints();
+  return result;
+}
+
+/**
+ * Mirror the gutter breakpoint set into the active configuration so the panel
+ * list and the gutter cannot drift apart. Skips the write when the set is
+ * unchanged, since every toggle would otherwise hit the server.
+ */
+async function syncConfigBreakpoints() {
+  const config = getSelectedConfig();
+  if (!config) return;
+  const bps = [];
+  for (const [filePath, fileMap] of breakpointsByFile) {
+    for (const line of fileMap.keys()) {
+      bps.push({ filePath, line, enabled: true, hitCount: 0 });
+    }
+  }
+  bps.sort((a, b) => (a.filePath === b.filePath ? a.line - b.line : a.filePath.localeCompare(b.filePath)));
+  const current = config.breakpoints || [];
+  const same = current.length === bps.length && current.every((bp, i) =>
+    bp.filePath === bps[i].filePath && bp.line === bps[i].line);
+  if (same) return;
+  await saveConfigBreakpoints({ ...config, breakpoints: bps });
 }
 
 function ingestBreakpoints(list, isPending = false) {
@@ -286,10 +316,13 @@ export function handleDebugEvent(data) {
   const type = data.event;
   if (type === 'breakpoint_hit' || type === 'step_complete') {
     if (data.filePath && data.line) {
-      import('./tabs.js').then(tabs => {
-        if (tabs.state.activeTab !== data.filePath) tabs.openTab(data.filePath);
+      resolveSourcePath(data.filePath).then(path => {
+        if (!path) return;
+        import('./tabs.js').then(tabs => {
+          if (tabs.state.activeTab !== path) tabs.activateTab(path);
+        });
+        import('./file-viewer.js').then(m => m.openAtLine(path, data.line));
       });
-      import('./file-viewer.js').then(m => m.openAtLine(data.filePath, data.line));
     }
     openDebugPanel();
     refreshState();
@@ -344,14 +377,112 @@ function renderBreakpoints(retries = 5) {
   });
 }
 
+/**
+ * Render the breakpoint list for the active configuration.
+ *
+ * <p>Breakpoints live on the configuration rather than the session, so this list
+ * survives across runs and is the set a session is seeded with. Clicking a row
+ * opens the source at that line; the remove button drops it from the config.
+ */
+function renderConfigBreakpoints() {
+  const $list = document.getElementById('debug-breakpoints');
+  if (!$list) return;
+  const config = getSelectedConfig();
+  if (!config) {
+    $list.innerHTML = '<div class="debug-empty">no configuration</div>';
+    return;
+  }
+  const bps = config.breakpoints || [];
+  if (bps.length === 0) {
+    $list.innerHTML = '<div class="debug-empty">no breakpoints</div>';
+    return;
+  }
+  $list.innerHTML = '';
+  for (const bp of bps) {
+    const row = document.createElement('div');
+    row.className = 'debug-bp-row';
+
+    const goto = document.createElement('button');
+    goto.className = 'debug-bp-goto';
+    goto.type = 'button';
+    goto.textContent = shortPath(bp.filePath) + ':' + bp.line;
+    goto.title = bp.filePath + ':' + bp.line;
+    goto.addEventListener('click', () => jumpTo(bp.filePath, bp.line));
+
+    const remove = document.createElement('button');
+    remove.className = 'debug-bp-remove';
+    remove.type = 'button';
+    remove.textContent = '\u00D7';
+    remove.title = 'Remove breakpoint';
+    remove.addEventListener('click', () => removeConfigBreakpoint(bp));
+
+    row.appendChild(goto);
+    row.appendChild(remove);
+    $list.appendChild(row);
+  }
+}
+
+/** Open {@code path} in a tab and scroll to {@code line}. */
+function jumpTo(path, line) {
+  import('./tabs.js').then(tabs => {
+    if (tabs.state.activeTab !== path) tabs.activateTab(path);
+  });
+  import('./file-viewer.js').then(m => m.openAtLine(path, line));
+}
+
+/** Drop a breakpoint from the active configuration and persist the change. */
+async function removeConfigBreakpoint(bp) {
+  const config = getSelectedConfig();
+  if (!config) return;
+  const remaining = (config.breakpoints || [])
+    .filter(b => !(b.filePath === bp.filePath && b.line === bp.line));
+  await saveConfigBreakpoints({ ...config, breakpoints: remaining });
+}
+
+/** Persist a configuration, replacing its stored copy on the server. */
+async function saveConfigBreakpoints(config) {
+  try {
+    await authFetch('/api/debug/configs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(config)
+    });
+    await loadConfigs();
+    renderConfigBreakpoints();
+  } catch (err) { console.error('[debug] failed to save breakpoints:', err); }
+}
+
 function highlightCurrent(file, line) {
   import('./tabs.js').then(tabs => {
-    if (tabs.state.activeTab !== file) return;
+    // JDI reports the source name baked into the class file (usually a bare
+    // basename), while a tab holds the path the file was opened from. Compare
+    // basenames — same tolerance the backend uses for breakpoint matching.
+    if (baseName(tabs.state.activeTab) !== baseName(file)) return;
     const $viewer = document.getElementById('code-viewer');
     if (!$viewer) return;
     $viewer.querySelectorAll('.code-line.bp-hit').forEach(el => el.classList.remove('bp-hit'));
     const el = $viewer.querySelector('.code-line[data-line="' + line + '"]');
     if (el) el.classList.add('bp-hit');
+  });
+}
+
+/** Last path segment of {@code p}, or '' when {@code p} is nullish. */
+function baseName(p) {
+  if (!p) return '';
+  const parts = String(p).split('/');
+  return parts[parts.length - 1];
+}
+
+/**
+ * Map a debuggee source name onto a path Jolt can open. JDI reports the source
+ * name baked into the class file (usually a bare basename), so prefer an
+ * already-open tab with the same basename; fall back to the reported name.
+ */
+function resolveSourcePath(sourceName) {
+  if (!sourceName) return Promise.resolve(null);
+  return import('./tabs.js').then(tabs => {
+    const hit = tabs.state.tabs.find(t => baseName(t.path) === baseName(sourceName));
+    return hit ? hit.path : sourceName;
   });
 }
 
@@ -446,6 +577,7 @@ function loadConfigIntoForm() {
   if (portEl) portEl.value = config.port;
   
   syncModeFields();
+  renderConfigBreakpoints();
 }
 
 function syncModeFields() {
@@ -477,6 +609,8 @@ async function submitSetup() {
     if (!target) { if ($status) $status.textContent = 'Target required'; return; }
     opts = { mode: 'launch', target, language };
   }
+  // Carry the active configuration so the server can seed its stored breakpoints.
+  if (selectedConfigId) opts.configId = selectedConfigId;
   if ($status) $status.textContent = 'Starting…';
   const data = await startSession(opts);
   if (data && data.sessionId) {
@@ -599,7 +733,10 @@ function openConfigEditor(configId = null) {
       target: modal.querySelector('#cfg-target').value.trim(),
       host: modal.querySelector('#cfg-host').value.trim(),
       port: Number(modal.querySelector('#cfg-port').value) || 5005,
-      args: config?.args || []
+      args: config?.args || [],
+      // Preserve the stored breakpoint set: the POST route deserialises straight
+      // into DebugConfig, so omitting this field would silently clear it.
+      breakpoints: config?.breakpoints || []
     };
 
     try {
@@ -653,6 +790,9 @@ function buildDebugPanel() {
     '<button id="dbg-stop-btn-panel" title="Stop (Shift+F9)">&#x25A0;</button>' +
     '<span class="debug-status" id="debug-status"></span>' +
     '</div>' +
+    '<div class="debug-section"><h3>Breakpoints</h3>' +
+    '<div id="debug-breakpoints" class="debug-bp-list">' +
+    '<div class="debug-empty">no configuration</div></div></div>' +
     '<div class="debug-section"><h3>Variables</h3><div id="debug-variables">' +
     '<div class="debug-empty">no session</div></div></div>' +
     '<div class="debug-section"><h3>Stack</h3><div id="debug-frames">' +

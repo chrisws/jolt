@@ -1188,6 +1188,21 @@ public class ApiRoutes {
 
       try {
         DebugSession session = debugMgr.startSession(language, target, args, pid, host, port, cwd);
+        // Seed the session with the configuration's stored breakpoints so a saved
+        // setup re-runs with the breakpoints it was defined with.
+        String configId = body.getOrDefault("configId", "").toString();
+        if (!configId.isBlank() && configSvc != null) {
+          var cfg = configSvc.get(configId);
+          if (cfg != null) {
+            for (var bp : cfg.breakpoints()) {
+              try {
+                session.setBreakpoint(bp.filePath(), bp.line());
+              } catch (Exception ignored) {
+                // A breakpoint that cannot be armed must not abort the session start.
+              }
+            }
+          }
+        }
         // Push debug events (breakpoint hits, step completions, termination) to
         // connected UI clients over the WebSocket. Without this the session's
         // event callback stays a no-op and the UI never learns the debuggee stopped.

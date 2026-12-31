@@ -100,7 +100,14 @@ public class DebugConfigService {
     return false;
   }
 
-  /** Debug configuration record. */
+  /**
+   * Debug configuration record.
+   *
+   * <p>{@code breakpoints} are stored with the configuration so a setup can be
+   * re-run with the same breakpoints already in place. Configurations written
+   * before this field existed deserialize with {@code null}; the compact
+   * constructor normalises that to an empty list so callers never null-check.
+   */
   public record DebugConfig(
       String id,
       String name,
@@ -109,8 +116,18 @@ public class DebugConfigService {
       String target,
       String host,
       int port,
-      List<String> args
+      List<String> args,
+      List<Breakpoint> breakpoints
   ) {
+    public DebugConfig {
+      if (args == null) {
+        args = List.of();
+      }
+      if (breakpoints == null) {
+        breakpoints = List.of();
+      }
+    }
+
     /** Create a new configuration with a generated id. */
     public static DebugConfig create(String name, String language, String mode) {
       return new DebugConfig(
@@ -121,6 +138,7 @@ public class DebugConfigService {
           "",
           "localhost",
           5005,
+          List.of(),
           List.of()
       );
     }

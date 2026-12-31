@@ -19,6 +19,7 @@
 package com.jolt.debug;
 
 import com.sun.jdi.Bootstrap;
+import com.sun.jdi.IncompatibleThreadStateException;
 import com.sun.jdi.ReferenceType;
 import com.sun.jdi.ThreadReference;
 import com.sun.jdi.VirtualMachine;
@@ -238,6 +239,7 @@ public class JdiDebugger implements DebuggerBackend {
       onStep(step);
     } else if (event instanceof VMDisconnectEvent) {
       log.info("[JDI] VM disconnected");
+      stoppedThread = null;
       status.set("terminated");
       emit(DebugEvent.terminated(sessionId(), 0));
     }
@@ -411,6 +413,7 @@ public class JdiDebugger implements DebuggerBackend {
     req.addCountFilter(1);
     req.setSuspendPolicy(EventRequest.SUSPEND_EVENT_THREAD);
     req.enable();
+    stoppedThread = null; // clear before resume; the step event repopulates it
     thread.resume();
     status.set("stepping");
   }
@@ -427,6 +430,7 @@ public class JdiDebugger implements DebuggerBackend {
 
   @Override
   public void continueExecution() throws Exception {
+    stoppedThread = null; // clear before resume; inspection is invalid once running
     if (vm != null) {
       vm.resume();
     }
@@ -445,13 +449,26 @@ public class JdiDebugger implements DebuggerBackend {
 
   // ─── Variables / frames / evaluation ──────────────────────────
 
+  /**
+   * Fetch a thread's stack frames, tolerating a thread that has been resumed since the
+   * last stop event. JDI throws {@link IncompatibleThreadStateException} when the thread
+   * is not suspended, which would otherwise surface as an API 500; treat it as "no frames".
+   */
+  static List<com.sun.jdi.StackFrame> framesOf(ThreadReference thread) {
+    if (thread == null) {
+      return List.of();
+    }
+    try {
+      return thread.frames();
+    } catch (IncompatibleThreadStateException e) {
+      log.debug("[JDI] Thread not suspended; inspection request ignored");
+      return List.of();
+    }
+  }
+
   @Override
   public List<VariableInfo> getVariables(int frameIndex) throws Exception {
-    ThreadReference thread = stoppedThread;
-    if (thread == null) {
-      return List.of(); // No stopped thread — debugger is running, not paused
-    }
-    List<com.sun.jdi.StackFrame> frames = thread.frames();
+    List<com.sun.jdi.StackFrame> frames = framesOf(stoppedThread);
     if (frameIndex < 0 || frameIndex >= frames.size()) {
       return List.of();
     }
@@ -480,11 +497,7 @@ public class JdiDebugger implements DebuggerBackend {
 
   @Override
   public List<StackFrame> frames() throws Exception {
-    ThreadReference thread = stoppedThread;
-    if (thread == null) {
-      return List.of(); // No stopped thread — debugger is running, not paused
-    }
-    List<com.sun.jdi.StackFrame> jdiFrames = thread.frames();
+    List<com.sun.jdi.StackFrame> jdiFrames = framesOf(stoppedThread);
     List<StackFrame> result = new ArrayList<>();
     int index = 0;
     for (var frame : jdiFrames) {
@@ -499,13 +512,9 @@ public class JdiDebugger implements DebuggerBackend {
 
   @Override
   public String evaluate(String expr) throws Exception {
-    ThreadReference thread = stoppedThread;
-    if (thread == null) {
-      return "<debugger not paused>";
-    }
-    List<com.sun.jdi.StackFrame> frames = thread.frames();
+    List<com.sun.jdi.StackFrame> frames = framesOf(stoppedThread);
     if (frames.isEmpty()) {
-      return "<no frame>";
+      return "<debugger not paused>";
     }
     com.sun.jdi.StackFrame frame = frames.get(0);
 

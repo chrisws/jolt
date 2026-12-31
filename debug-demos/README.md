@@ -35,6 +35,11 @@ cd debug-demos/java
 ./run-jdwp.sh 5005
 ```
 
+`run-jdwp.sh` compiles with `javac -g`, which is required for variable
+inspection: javac's default (`-g:source,lines`) omits the `LocalVariableTable`,
+so JDI's `visibleVariables()` throws `AbsentInformationException` and the panel
+reports "no variables" even while paused. Compiling by hand? Use `javac -g`.
+
 Then start a session in **attach** mode. Pass `cwd` pointing at the debuggee's
 source directory so JDB can resolve `stop at Debuggee.java:N`:
 

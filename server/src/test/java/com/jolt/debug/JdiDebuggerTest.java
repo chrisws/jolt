@@ -18,6 +18,10 @@
 
 package com.jolt.debug;
 
+import com.sun.jdi.IncompatibleThreadStateException;
+import com.sun.jdi.ThreadReference;
+import java.lang.reflect.Proxy;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -50,5 +54,37 @@ class JdiDebuggerTest {
     assertFalse(JdiDebugger.matchesSource("Foo.java", "Bar.java"));
     assertFalse(JdiDebugger.matchesSource(null, "Foo.java"));
     assertFalse(JdiDebugger.matchesSource("Foo.java", null));
+  }
+
+  @Test void framesOfReturnsEmptyForNullThread() {
+    assertTrue(JdiDebugger.framesOf(null).isEmpty());
+  }
+
+  /** A thread resumed since the last stop event must not blow up the inspect request. */
+  @Test void framesOfToleratesNonSuspendedThread() {
+    ThreadReference thread = stub(ThreadReference.class, "frames", null,
+        new IncompatibleThreadStateException("thread not suspended"));
+    assertTrue(JdiDebugger.framesOf(thread).isEmpty());
+  }
+
+  @Test void framesOfReturnsThreadFrames() {
+    com.sun.jdi.StackFrame frame = stub(com.sun.jdi.StackFrame.class, "location", null, null);
+    ThreadReference thread = stub(ThreadReference.class, "frames", List.of(frame), null);
+    assertEquals(1, JdiDebugger.framesOf(thread).size());
+  }
+
+  /** Proxy answering a single method with a fixed result or a thrown exception. */
+  @SuppressWarnings("unchecked")
+  private static <T> T stub(Class<T> iface, String method, Object result, Throwable boom) {
+    return (T) Proxy.newProxyInstance(iface.getClassLoader(), new Class<?>[] {iface},
+        (proxy, m, args) -> {
+          if (!m.getName().equals(method)) {
+            throw new UnsupportedOperationException(m.getName());
+          }
+          if (boom != null) {
+            throw boom;
+          }
+          return result;
+        });
   }
 }

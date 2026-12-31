@@ -5,6 +5,9 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 PORT="${1:-5005}"
-javac Debuggee.java
+# -g is required: javac's default (-g:source,lines) omits the LocalVariableTable,
+# so JDI's visibleVariables() throws AbsentInformationException and the debugger
+# panel reports "no variables".
+javac -g Debuggee.java
 echo "JDWP listening on port $PORT (suspend=y) — attach a debugger now"
 exec java -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address="$PORT" Debuggee

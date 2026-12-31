@@ -2235,3 +2235,41 @@ h1.logo a { text-decoration: none; color: inherit; }
 .debug-config-actions button:hover {
   background: var(--bg-hover, #2a2a2a);
 }
+
+/* ── Debug breakpoint list ─────────────────────────────── */
+.debug-bp-list {
+  max-height: 160px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.debug-bp-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.debug-bp-goto {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  font: inherit;
+  padding: 2px 4px;
+}
+.debug-bp-goto:hover { text-decoration: underline; }
+.debug-bp-remove {
+  background: none;
+  border: none;
+  color: inherit;
+  cursor: pointer;
+  padding: 0 4px;
+  opacity: 0.6;
+}
+.debug-bp-remove:hover { opacity: 1; }
