@@ -195,14 +195,20 @@ export async function toggleBreakpointAt(path, line) {
 async function syncConfigBreakpoints() {
   const config = getSelectedConfig();
   if (!config) return;
+  const current = config.breakpoints || [];
   const bps = [];
   for (const [filePath, fileMap] of breakpointsByFile) {
     for (const line of fileMap.keys()) {
-      bps.push({ filePath, line, enabled: true, hitCount: 0 });
+      const existing = current.find(bp => bp.filePath === filePath && bp.line === line);
+      bps.push({
+        filePath,
+        line,
+        enabled: existing ? existing.enabled : true,
+        hitCount: existing ? existing.hitCount : 0
+      });
     }
   }
   bps.sort((a, b) => (a.filePath === b.filePath ? a.line - b.line : a.filePath.localeCompare(b.filePath)));
-  const current = config.breakpoints || [];
   const same = current.length === bps.length && current.every((bp, i) =>
     bp.filePath === bps[i].filePath && bp.line === bps[i].line);
   if (same) return;
@@ -400,7 +406,14 @@ function renderConfigBreakpoints() {
   $list.innerHTML = '';
   for (const bp of bps) {
     const row = document.createElement('div');
-    row.className = 'debug-bp-row';
+    row.className = 'debug-bp-row' + (bp.enabled === false ? ' disabled' : '');
+
+    const toggle = document.createElement('button');
+    toggle.className = 'debug-bp-toggle';
+    toggle.type = 'button';
+    toggle.textContent = bp.enabled === false ? '\u2610' : '\u2611';
+    toggle.title = bp.enabled === false ? 'Enable breakpoint' : 'Disable breakpoint';
+    toggle.addEventListener('click', () => toggleConfigBreakpoint(bp));
 
     const goto = document.createElement('button');
     goto.className = 'debug-bp-goto';
@@ -416,6 +429,7 @@ function renderConfigBreakpoints() {
     remove.title = 'Remove breakpoint';
     remove.addEventListener('click', () => removeConfigBreakpoint(bp));
 
+    row.appendChild(toggle);
     row.appendChild(goto);
     row.appendChild(remove);
     $list.appendChild(row);
@@ -437,6 +451,18 @@ async function removeConfigBreakpoint(bp) {
   const remaining = (config.breakpoints || [])
     .filter(b => !(b.filePath === bp.filePath && b.line === bp.line));
   await saveConfigBreakpoints({ ...config, breakpoints: remaining });
+}
+
+/** Flip the enabled flag on a config breakpoint and persist the change. */
+async function toggleConfigBreakpoint(bp) {
+  const config = getSelectedConfig();
+  if (!config) return;
+  const updated = (config.breakpoints || []).map(b =>
+    (b.filePath === bp.filePath && b.line === bp.line)
+      ? { ...b, enabled: !b.enabled }
+      : b
+  );
+  await saveConfigBreakpoints({ ...config, breakpoints: updated });
 }
 
 /** Persist a configuration, replacing its stored copy on the server. */
@@ -534,6 +560,7 @@ function initDebugSetup() {
   if (configSelect) {
     configSelect.addEventListener('change', () => {
       selectedConfigId = configSelect.value || null;
+      loadConfigBreakpointsToGutter();
       loadConfigIntoForm();
     });
   }
@@ -560,6 +587,25 @@ function initDebugSetup() {
 }
 
 /** Load selected configuration into the form fields. */
+/** Populate the gutter from a config's breakpoints (no active session). */
+function loadConfigBreakpointsToGutter() {
+  if (activeSessionId) return;
+  breakpointsByFile.clear();
+  pendingBpIds.clear();
+  const config = getSelectedConfig();
+  if (config) {
+    for (const bp of (config.breakpoints || [])) {
+      const bpId = 'cfg-' + bp.filePath + ':' + bp.line;
+      if (!breakpointsByFile.has(bp.filePath)) {
+        breakpointsByFile.set(bp.filePath, new Map());
+      }
+      breakpointsByFile.get(bp.filePath).set(bp.line, bpId);
+      pendingBpIds.add(bpId);
+    }
+  }
+  renderBreakpoints();
+}
+
 function loadConfigIntoForm() {
   const config = getSelectedConfig();
   if (!config) return;
@@ -634,6 +680,17 @@ async function loadPendingBreakpoints() {
   } catch (err) { console.error('[debug] failed to load pending breakpoints:', err); }
 }
 
+/* ── State polling ─────────────────────────────────────── */
+
+let statePollTimer = null;
+
+function startStatePolling() {
+  if (statePollTimer) return;
+  statePollTimer = setInterval(() => {
+    if (activeSessionId) refreshState();
+  }, 1500);
+}
+
 /* ── Init ──────────────────────────────────────────────── */
 
 export function initDebug() {
@@ -641,6 +698,7 @@ export function initDebug() {
   buildDebugPanel();
   loadConfigs();
   loadPendingBreakpoints();
+  startStatePolling();
 
   // Line-number click toggles breakpoint (works with or without a session).
   document.getElementById('code-viewer').addEventListener('click', (e) => {
@@ -790,9 +848,6 @@ function buildDebugPanel() {
     '<button id="dbg-stop-btn-panel" title="Stop (Shift+F9)">&#x25A0;</button>' +
     '<span class="debug-status" id="debug-status"></span>' +
     '</div>' +
-    '<div class="debug-section"><h3>Breakpoints</h3>' +
-    '<div id="debug-breakpoints" class="debug-bp-list">' +
-    '<div class="debug-empty">no configuration</div></div></div>' +
     '<div class="debug-section"><h3>Variables</h3><div id="debug-variables">' +
     '<div class="debug-empty">no session</div></div></div>' +
     '<div class="debug-section"><h3>Stack</h3><div id="debug-frames">' +

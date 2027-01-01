@@ -1273,6 +1273,22 @@ public class ApiRoutes {
       }
     });
 
+    routes.post("/api/debug/breakpoint/toggle", ctx -> {
+      if (debugMgr == null) { ApiError.unavailable(ctx, "Debug"); return; }
+      Map<String, Object> body = ctx.bodyAsClass(Map.class);
+      String sessionId = body.getOrDefault("sessionId", "").toString();
+      String bpId = body.getOrDefault("id", "").toString();
+      boolean enabled = Boolean.parseBoolean(body.getOrDefault("enabled", "true").toString());
+      DebugSession session = debugMgr.getSession(sessionId);
+      if (session == null) { ctx.status(404).json(Map.of("error", "Session not found")); return; }
+      try {
+        Breakpoint bp = session.toggleBreakpoint(bpId, enabled);
+        ctx.json(Map.of("ok", bp != null, "breakpoint", bp, "breakpoints", session.breakpoints()));
+      } catch (Exception e) {
+        ApiError.internal(ctx, e);
+      }
+    });
+
     routes.post("/api/debug/breakpoint/remove", ctx -> {
       if (debugMgr == null) { ApiError.unavailable(ctx, "Debug"); return; }
 

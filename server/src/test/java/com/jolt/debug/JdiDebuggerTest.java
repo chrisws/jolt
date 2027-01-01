@@ -87,4 +87,61 @@ class JdiDebuggerTest {
           return result;
         });
   }
+
+  // ─── Attach-mode VMStartEvent handling ──────────────────────────
+
+  /**
+   * In attach mode a VMStartEvent must NOT flip the status to "paused" —
+   * the VM was already running before we connected.
+   */
+  @Test void vmStartEventInAttachModeDoesNotPause() throws Exception {
+    JdiDebugger dbg = new JdiDebugger(5005, "/tmp");
+    // Simulate attach-mode state: status=running, attachMode=true
+    setField(dbg, "status", new java.util.concurrent.atomic.AtomicReference<>("running"));
+    setField(dbg, "attachMode", true);
+
+    com.sun.jdi.VirtualMachine vm = stub(com.sun.jdi.VirtualMachine.class, "description", "test-vm", null);
+    com.sun.jdi.event.VMStartEvent event = stub(com.sun.jdi.event.VMStartEvent.class,
+        "virtualMachine", vm, null);
+
+    invokeHandleEvent(dbg, event);
+
+    assertEquals("running", dbg.status(),
+        "VMStartEvent in attach mode must not change status to paused");
+  }
+
+  /**
+   * In launch mode a VMStartEvent SHOULD set the status to "paused" —
+   * the VM is genuinely suspended at startup (suspend=y).
+   */
+  @Test void vmStartEventInLaunchModeSetsPaused() throws Exception {
+    JdiDebugger dbg = new JdiDebugger(5005, "/tmp");
+    // Simulate launch-mode state: status=idle, attachMode=false
+    setField(dbg, "status", new java.util.concurrent.atomic.AtomicReference<>("idle"));
+    setField(dbg, "attachMode", false);
+
+    com.sun.jdi.VirtualMachine vm = stub(com.sun.jdi.VirtualMachine.class, "description", "test-vm", null);
+    com.sun.jdi.event.VMStartEvent event = stub(com.sun.jdi.event.VMStartEvent.class,
+        "virtualMachine", vm, null);
+
+    invokeHandleEvent(dbg, event);
+
+    assertEquals("paused", dbg.status(),
+        "VMStartEvent in launch mode should set status to paused");
+  }
+
+  // ─── Reflection helpers ─────────────────────────────────────────
+
+  private static void setField(Object target, String name, Object value) throws Exception {
+    var f = target.getClass().getDeclaredField(name);
+    f.setAccessible(true);
+    f.set(target, value);
+  }
+
+  private static void invokeHandleEvent(JdiDebugger dbg, com.sun.jdi.event.Event event)
+      throws Exception {
+    var m = JdiDebugger.class.getDeclaredMethod("handleEvent", com.sun.jdi.event.Event.class);
+    m.setAccessible(true);
+    m.invoke(dbg, event);
+  }
 }

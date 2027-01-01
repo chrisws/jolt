@@ -2273,3 +2273,21 @@ h1.logo a { text-decoration: none; color: inherit; }
   opacity: 0.6;
 }
 .debug-bp-remove:hover { opacity: 1; }
+.debug-bp-toggle {
+  background: none;
+  border: none;
+  color: var(--accent, #4fc3f7);
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 13px;
+  line-height: 1;
+  opacity: 0.8;
+}
+.debug-bp-toggle:hover { opacity: 1; }
+.debug-bp-row.disabled .debug-bp-goto {
+  opacity: 0.45;
+  text-decoration: line-through;
+}
+.debug-bp-row.disabled .debug-bp-toggle {
+  color: var(--fg-dim, #666);
+}

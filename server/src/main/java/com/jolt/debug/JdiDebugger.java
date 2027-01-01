@@ -78,6 +78,7 @@ public class JdiDebugger implements DebuggerBackend {
   private Process targetProcess;          // the JVM running the user's code (null in attach mode)
   private Thread eventThread;             // drains the JDI event queue
   private volatile boolean running = true;
+  private volatile boolean attachMode = false; // true when connecting to an already-running VM
 
   private final AtomicReference<String> status = new AtomicReference<>("idle");
   private final AtomicReference<String> currentFile = new AtomicReference<>(null);
@@ -151,12 +152,21 @@ public class JdiDebugger implements DebuggerBackend {
   @Override
   public void attachRemote(String host, int port) throws Exception {
     log.info("[JDI] Attaching to remote JVM at {}:{}", host, port);
-    attach(host, port);
-    status.set("running");
+    attach(host, port, true);
   }
 
   /** Connect to the target VM over JDWP and start the event loop. */
   private void attach(String host, int targetPort) throws Exception {
+    attach(host, targetPort, false);
+  }
+
+  /**
+   * Connect to the target VM over JDWP and start the event loop.
+   *
+   * @param isAttach true when connecting to an already-running VM (the VM is
+   *                 not suspended); false when launching a new VM with suspend=y.
+   */
+  private void attach(String host, int targetPort, boolean isAttach) throws Exception {
     AttachingConnector connector = findSocketAttachConnector();
     Map<String, Connector.Argument> args = connector.defaultArguments();
     args.get("hostname").setValue(host);
@@ -170,6 +180,13 @@ public class JdiDebugger implements DebuggerBackend {
               + " — is it running with a JDWP agent listening on that port?", e);
     }
     log.info("[JDI] Connected to VM: {}", vm.description());
+
+    // Set the status BEFORE starting the event thread so that any initial
+    // events processed by the thread cannot race with the status assignment.
+    attachMode = isAttach;
+    if (isAttach) {
+      status.set("running");
+    }
 
     eventThread = new Thread(this::eventLoop, "jdi-event-loop");
     eventThread.setDaemon(true);
@@ -229,8 +246,16 @@ public class JdiDebugger implements DebuggerBackend {
 
   private void handleEvent(Event event) throws Exception {
     if (event instanceof VMStartEvent) {
-      log.info("[JDI] VM started (suspended)");
-      status.set("paused");
+      // In launch mode the VM is suspended at startup (suspend=y), so "paused"
+      // is correct. In attach mode the VM was already running; some JDI
+      // implementations still emit a VMStartEvent on connect, but the VM is
+      // not actually suspended, so we must not flip the status.
+      if (!attachMode) {
+        log.info("[JDI] VM started (suspended)");
+        status.set("paused");
+      } else {
+        log.info("[JDI] VMStartEvent received in attach mode — VM already running, ignoring");
+      }
     } else if (event instanceof ClassPrepareEvent prepare) {
       armPending(prepare.referenceType());
     } else if (event instanceof BreakpointEvent bp) {
@@ -386,6 +411,22 @@ public class JdiDebugger implements DebuggerBackend {
         vm.eventRequestManager().deleteEventRequest(req);
       }
     }
+  }
+
+  @Override
+  public void toggleBreakpoint(String backendId, boolean enabled) throws Exception {
+    List<BreakpointRequest> reqs = requests.get(backendId);
+    if (reqs == null) {
+      return;
+    }
+    for (BreakpointRequest req : reqs) {
+      if (enabled) {
+        req.enable();
+      } else {
+        req.disable();
+      }
+    }
+    log.info("[JDI] Breakpoint {} {}", backendId, enabled ? "enabled" : "disabled");
   }
 
   // ─── Stepping ─────────────────────────────────────────────────

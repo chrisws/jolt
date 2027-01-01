@@ -46,6 +46,11 @@ public interface DebuggerBackend extends AutoCloseable {
   /** Remove a breakpoint by its backend-specific id. */
   void removeBreakpoint(String backendId) throws Exception;
 
+  /** Enable or disable a breakpoint by its backend-specific id. */
+  default void toggleBreakpoint(String backendId, boolean enabled) throws Exception {
+    // No-op for backends that don't support runtime toggling.
+  }
+
   /** Step over (next line in same method). */
   void stepOver() throws Exception;
 

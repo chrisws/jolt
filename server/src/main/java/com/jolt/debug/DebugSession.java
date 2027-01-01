@@ -85,6 +85,20 @@ public class DebugSession {
     breakpoints.removeIf(bp -> bp.id().equals(bpId));
   }
 
+  /** Enable or disable a breakpoint without removing it. */
+  public Breakpoint toggleBreakpoint(String bpId, boolean enabled) throws Exception {
+    backend.toggleBreakpoint(bpId, enabled);
+    for (int i = 0; i < breakpoints.size(); i++) {
+      Breakpoint bp = breakpoints.get(i);
+      if (bp.id().equals(bpId)) {
+        Breakpoint updated = new Breakpoint(bp.id(), bp.filePath(), bp.line(), enabled, bp.hitCount());
+        breakpoints.set(i, updated);
+        return updated;
+      }
+    }
+    return null;
+  }
+
   public void stepOver() throws Exception { backend.stepOver(); }
 
   public void stepInto() throws Exception { backend.stepInto(); }
