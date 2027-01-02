@@ -102,7 +102,13 @@ function renderGitView(view) {
 
 export function openTab(path) {
   const existing = state.tabs.find(t => t.path === path && !t.isDiff);
-  if (existing) { activateTab(existing.id); return; }
+  if (existing) {
+    // Only activate if not already active - prevents redundant loadFile calls
+    if (state.activeTab !== existing.id) {
+      activateTab(existing.id);
+    }
+    return;
+  }
   const name = path.split('/').pop();
   state.tabs.push({ id: path, path, name });
   activateTab(path);

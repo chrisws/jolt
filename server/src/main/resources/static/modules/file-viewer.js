@@ -5,7 +5,7 @@ const $viewer  = document.getElementById('code-viewer');
 const $crumb   = document.getElementById('breadcrumb');
 
 let _activePath = null;   // path of the file currently rendered
-let _pendingNav = null;   // { path, line } — scroll target after next load
+let _pendingNav = null;   // { path, line, onReady? } — scroll target after next load
 
 function esc(s) { const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
 
@@ -48,8 +48,11 @@ export async function loadFile(path) {
     // Scroll to a pending navigation target (go-to-definition / menu).
     if (_pendingNav && _pendingNav.path === path) {
       const ln = _pendingNav.line;
+      const cb = _pendingNav.onReady;
+      const noFlash = _pendingNav.noFlash;
       _pendingNav = null;
-      gotoLine(ln);
+      gotoLine(ln, !noFlash);
+      if (cb) cb();
     }
   } catch (err) {
     $viewer.innerHTML = '<div class="empty-state"><span>Failed: ' + esc(err.message) + '</span></div>';
@@ -380,21 +383,33 @@ async function highlightFunctionSignatures(path) {
 
 /* ── Go to Line ──────────────────────────────────── */
 
-export function gotoLine(n) {
+export function gotoLine(n, flash = true) {
   const el = $viewer.querySelector('.code-line[data-line="' + n + '"]');
   if (!el) return;
 
   el.scrollIntoView({ block: 'center', behavior: 'smooth' });
 
-  // Flash highlight
-  el.classList.add('line-flash');
-  setTimeout(() => el.classList.remove('line-flash'), 1200);
+  if (flash) {
+    el.classList.add('line-flash');
+    setTimeout(() => el.classList.remove('line-flash'), 1200);
+  }
 }
 
 /** Open a file in a tab and scroll to a specific line (go-to-definition). */
-export function openAtLine(path, line) {
-  _pendingNav = { path, line };
-  import('./tabs.js').then(m => m.openTab(path));
+export function openAtLine(path, line, onReady) {
+  import('./tabs.js').then(m => {
+    const noFlash = !!onReady;
+    if (m.state.activeTab === path) {
+      // Tab already active: file is rendered, scroll and fire callback now.
+      _pendingNav = null;
+      gotoLine(line, !noFlash);
+      if (onReady) onReady();
+    } else {
+      // New tab or switch: loadFile will scroll and fire onReady.
+      _pendingNav = { path, line, onReady, noFlash };
+      m.openTab(path);
+    }
+  });
 }
 
 export function initFileViewer() {

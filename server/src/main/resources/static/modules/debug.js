@@ -243,19 +243,37 @@ function caretLine() {
 
 /* ── State refresh ─────────────────────────────────────── */
 
+let _lastRenderedState = null;
+
 export async function refreshState() {
   if (!activeSessionId) return;
   try {
     const res = await authFetch('/api/debug/state?sessionId=' + encodeURIComponent(activeSessionId));
     if (!res.ok) return;
     const data = await res.json();
+
+    // Skip render if nothing changed (React shouldComponentUpdate)
+    const snapshot = JSON.stringify([
+      data.status || '',
+      data.breakpoints || [],
+      data.currentFile || '',
+      data.currentLine || 0,
+    ]);
+    if (snapshot === _lastRenderedState) return;
+    _lastRenderedState = snapshot;
+
     sessionStatus = data.status || '';
     ingestBreakpoints(data.breakpoints || []);
-    updateToolbar();
-    renderBreakpoints();
-    if (data.currentFile && data.currentLine) {
-      highlightCurrent(data.currentFile, data.currentLine);
-    }
+
+    // Batch synchronous DOM updates into one frame
+    requestAnimationFrame(() => {
+      updateToolbar();
+      renderBreakpoints();
+      if (data.currentFile && data.currentLine) {
+        highlightCurrent(data.currentFile, data.currentLine);
+      }
+    });
+
     refreshVariables();
   } catch (err) { console.error('[debug] state refresh failed:', err); }
 }
@@ -321,17 +339,20 @@ export function handleDebugEvent(data) {
   if (!data || data.sessionId !== activeSessionId) return;
   const type = data.event;
   if (type === 'breakpoint_hit' || type === 'step_complete') {
+    openDebugPanel();
     if (data.filePath && data.line) {
       resolveSourcePath(data.filePath).then(path => {
-        if (!path) return;
-        import('./tabs.js').then(tabs => {
-          if (tabs.state.activeTab !== path) tabs.activateTab(path);
-        });
-        import('./file-viewer.js').then(m => m.openAtLine(path, data.line));
+        if (!path) { refreshState(); return; }
+        // openAtLine handles tab activation and navigation in one call;
+        // onReady fires after the file DOM is populated, so refreshState
+        // sees a fully rendered viewer (no retry loop needed).
+        import('./file-viewer.js').then(m => m.openAtLine(path, data.line, () => {
+          refreshState();
+        }));
       });
+    } else {
+      refreshState();
     }
-    openDebugPanel();
-    refreshState();
   } else if (type === 'paused') {
     sessionStatus = 'paused';
     updateToolbar();
@@ -351,35 +372,49 @@ export function handleDebugEvent(data) {
 
 /* ── Gutter rendering ──────────────────────────────────── */
 
-function renderBreakpoints(retries = 5) {
+function renderBreakpoints() {
   const $viewer = document.getElementById('code-viewer');
   if (!$viewer) return;
-  $viewer.querySelectorAll('.bp-marker').forEach(el => el.remove());
-  $viewer.querySelectorAll('.code-line.bp-hit').forEach(el => el.classList.remove('bp-hit'));
   import('./tabs.js').then(tabs => {
     const path = tabs.state.activeTab;
     if (!path) return;
-    const fileMap = breakpointsByFile.get(path);
-    if (!fileMap) return;
-    function tryRender() {
-      let found = 0;
-      for (const [line, bpId] of fileMap.entries()) {
-        const el = $viewer.querySelector('.code-line[data-line="' + line + '"]');
-        if (!el) continue;
-        found++;
+    const fileMap = breakpointsByFile.get(path) || new Map();
+
+    // Build current state: line -> marker element
+    const current = new Map();
+    $viewer.querySelectorAll('.bp-marker').forEach(el => {
+      const lineEl = el.parentElement;
+      const ln = Number(lineEl && lineEl.dataset.line);
+      if (ln) current.set(ln, el);
+    });
+
+    // Remove markers that are no longer desired
+    for (const [ln, el] of current) {
+      if (!fileMap.has(ln)) el.remove();
+    }
+
+    // Add or update markers
+    for (const [ln, bpId] of fileMap.entries()) {
+      const lineEl = $viewer.querySelector('.code-line[data-line="' + ln + '"]');
+      if (!lineEl) continue;
+      const isPending = pendingBpIds.has(bpId);
+      const cls = 'bp-marker' + (isPending ? ' pending' : '');
+      const title = isPending ? 'Pending breakpoint — click to remove' : 'Breakpoint — click to remove';
+      const existing = current.get(ln);
+      if (existing) {
+        if (existing.className !== cls || existing.title !== title) {
+          existing.className = cls;
+          existing.title = title;
+        }
+      } else {
         const marker = document.createElement('span');
-        const isPending = pendingBpIds.has(bpId);
-        marker.className = 'bp-marker' + (isPending ? ' pending' : '');
-        marker.title = isPending ? 'Pending breakpoint — click to remove' : 'Breakpoint — click to remove';
-        marker.addEventListener('click', (e) => { e.stopPropagation(); toggleBreakpointAt(path, line); });
-        const num = el.querySelector('.line-num');
-        if (num) num.before(marker); else el.prepend(marker);
-      }
-      if (found === 0 && retries > 0) {
-        setTimeout(() => tryRender(), 100);
+        marker.className = cls;
+        marker.title = title;
+        marker.addEventListener('click', (e) => { e.stopPropagation(); toggleBreakpointAt(path, ln); });
+        const num = lineEl.querySelector('.line-num');
+        if (num) num.before(marker); else lineEl.prepend(marker);
       }
     }
-    tryRender();
   });
 }
 
